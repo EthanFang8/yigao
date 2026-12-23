@@ -13,8 +13,8 @@ class Stop extends Error {}
 class Relogin extends Stop {} // 填到一半被平台退回登录页
 
 class Driver {
-  constructor(wc, { onState, buttons = [], isLogin = () => false }) {
-    this.wc = wc; this.isLogin = isLogin; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = '';
+  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false }) {
+    this.wc = wc; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
     wc.once('destroyed', () => { this.dead = true; });
   }
   async open() {
@@ -63,10 +63,10 @@ class Driver {
     this.onState('fill');
   }
   async step(name, fn, optional) {
-    this.stepName = name;
+    this.stepName = name; this.onStep(name);
     try { await fn(); return true; } catch (e) {
       if (e instanceof Stop) throw e;
-      if (optional) return false;
+      if (optional) { this.miss.push(`${name}：${e.message}`); return false; }
       throw new Error(`「${name}」这一步没做成`, { cause: e });
     }
   }
@@ -95,7 +95,7 @@ class Driver {
   async clickText(texts, ms, css = 'div,span,button,a,li') {
     const o = await this.until(`(ts,css)=>{for(const t of ts){const l=deep(css).filter(e=>vis(e)&&norm(e.textContent)===t);if(l.length)return l[l.length-1]}return null}`, [texts, css], ms);
     if (!o) throw new Error('没找到按钮');
-    if (await this.on(o, 'function(b){return b.includes(String(this.textContent).replace(/\\s+/g,""))}', [['发布', '发表', '立即发布', '确认发布']])) throw new Error('不替用户点发布');
+    if (await this.on(o, 'function(b){return b.includes(String(this.textContent).replace(/\\s+/g,""))}', [['发布', '发表', '立即发布', '确认发布', '立即投稿', '投稿', '定时发布']])) throw new Error('不替用户点发布');
     await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.click()}'); await sleep(900);
   }
   async key(key, code, vk, extra = {}) {
@@ -158,9 +158,99 @@ class Driver {
   }
   async date(css, text) {
     const o = await this.find(css, 6000); if (!o) throw new Error('没找到时间框');
-    await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.focus();this.select()}'); await sleep(200);
+    await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.dispatchEvent(new MouseEvent("mousedown",{bubbles:true}));this.click();this.focus();this.select()}'); await sleep(300);
     await this.cmd('Input.insertText', { text }); await this.key('Enter', 'Enter', 13, { text: '\r' }); await this.key('Tab', 'Tab', 9); await sleep(500);
     if (!String(await this.on(o, 'function(){return this.value}')).startsWith(text)) throw new Error('时间没填对');
+  }
+  // 有的下拉框只认鼠标按下，把一次点击的几个事件都给它
+  async press(o) {
+    await this.on(o, 'function(){this.scrollIntoView({block:"center"});for(const t of ["pointerdown","mousedown","pointerup","mouseup"])this.dispatchEvent(new (t[0]==="p"?PointerEvent:MouseEvent)(t,{bubbles:true,composed:true,cancelable:true}));this.click()}'); await sleep(500);
+  }
+  // 在某一块里找文字完全一样的那个（最里层）
+  exact(texts, ms, scope = '', css = 'button,[role=button],a,li,span,div') {
+    return this.until(`(ts,s,css)=>{for(const r of s?deep(s).filter(vis).reverse():[document])for(const t of ts){const l=deep(css,r).filter(e=>vis(e)&&!e.disabled&&norm(e.textContent)===norm(t));if(l.length)return l[l.length-1]}return null}`, [texts, scope, css], ms);
+  }
+  // 打开下拉框，点名字对得上的那条，再看它真的选上了。shown 是选好后显示文字的地方
+  async pick(open, item, names, shown) {
+    const same = `(ts,css)=>deep(css).some(e=>vis(e)&&ts.some(t=>norm(e.value||e.textContent).includes(norm(t))))`;
+    if (await this.run(same, [names, shown])) return;
+    const o = await this.find(open, 8000); if (!o) throw new Error('没找到下拉框');
+    await this.press(o);
+    const hit = await this.until(`(ts,css)=>deep(css).find(e=>vis(e)&&ts.some(t=>norm(e.getAttribute('title')||e.textContent)===norm(t)))||null`, [names, item], 6000);
+    if (!hit) { await this.key('Escape', 'Escape', 27); throw new Error('没有这个选项'); }
+    await this.press(hit);
+    if (!await this.until(same, [names, shown], 3000, true)) throw new Error('没选上');
+  }
+  // 下拉框没有自己的名字时，靠前面的标签文字找
+  async pickIn(label, item, open, option, names) {
+    const o = await this.until(`(t,s,css)=>{for(const r of deep(s)){const l=r.querySelector('label');if(l&&norm(l.textContent).includes(t)){const e=r.querySelector(css);if(e&&vis(e))return e}}return null}`, [label, item, open], 6000);
+    if (!o) throw new Error('没找到下拉框');
+    await this.press(o);
+    const hit = await this.until(`(ts,css)=>deep(css).find(e=>vis(e)&&ts.some(t=>norm(e.getAttribute('title')||e.textContent)===norm(t)))||null`, [names, option], 8000);
+    if (!hit) { await this.key('Escape', 'Escape', 27); throw new Error('没有这个选项'); }
+    await this.press(hit);
+    if (!names.includes(await this.on(o, 'function(){return this.textContent.replace(/\\s+/g,"")}'))) throw new Error('没选上');
+  }
+  // 打一个勾，已经勾上就不动
+  async check(text, box) {
+    const o = await this.until(`(t,s)=>deep(s).find(e=>vis(e)&&norm(e.textContent)===norm(t))||null`, [text, box], 5000); if (!o) throw new Error('没找到选项');
+    const on = () => this.on(o, 'function(){const i=this.querySelector("input");return i?i.checked:/checked|active|selected/i.test(this.className+" "+[...this.querySelectorAll("*")].map(e=>e.className).join(" "))}');
+    if (await on()) return; await this.on(o, 'function(){this.scrollIntoView({block:"center"});(this.querySelector("input")||this.querySelector("label")||this).click()}'); await sleep(500);
+    if (!await on()) throw new Error('没选上');
+  }
+  // 标签框：先拿掉平台带进来的旧标签，再一个一个打字、回车，看它真的加上了
+  async chips(input, chip, tags) {
+    const o = await this.find(input.split(','), 10000); if (!o) throw new Error('没找到标签框');
+    const list = () => this.run(`(c)=>deep(c).filter(vis).map(e=>norm(e.textContent))`, [chip]);
+    for (let i = 0, n; i < 12 && (n = (await list()).length); i++) { await this.run(`(c)=>{const e=deep(c).filter(vis).pop();const l=[...e.querySelectorAll('*')].filter(vis);(l[l.length-1]||e).click()}`, [chip]); await sleep(250); if ((await list()).length === n) break; }
+    for (const t of tags) {
+      await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.focus();this.select&&this.select()}');
+      await this.cmd('Input.insertText', { text: t }); await sleep(200); await this.key('Enter', 'Enter', 13, { text: '\r' }); await sleep(500);
+    }
+    const has = await list(); if (!tags.every(t => has.some(h => h.includes(t.replace(/\s+/g, ''))))) throw new Error('有的标签没加上');
+  }
+  // 一步一步调页面上的日历：每次只动一下，等页面跟上再看
+  async poll(fn, args, ms) {
+    const end = Date.now() + ms;
+    for (;;) {
+      await this.guard(); let r = null;
+      try { r = await this.run(fn, args); } catch (e) { if (e instanceof Stop) throw e; }
+      if (r === 'ok') return; if (r?.error) throw new Error(r.error);
+      if (Date.now() > end) throw new Error('时间没选好'); await sleep(200);
+    }
+  }
+  // 换视频封面：打开封面框，放图，点框里的「完成」。只动封面框，不碰发布按钮
+  async cover(c, file) {
+    const o = await (c.text ? this.exact(c.text, 40000) : this.find(c.open, 40000)); if (!o) throw new Error('没找到放封面的地方');
+    await this.press(o); if (!await this.find([c.box], 10000)) throw new Error('封面框没打开');
+    await sleep(800);
+    try {
+      if (c.tab) { const t = await this.exact(['上传封面', '+上传封面'], 6000, c.box); if (t) { await this.press(t); await sleep(800); } }
+      const f = await this.until(`(s)=>{for(const b of deep(s).filter(vis).reverse()){const l=deep('input[type=file]',b),i=l.filter(e=>/image/.test(e.accept||''));for(const e of i)for(let a=e.parentElement,k=0;a&&k<6;a=a.parentElement,k++)if(norm(a.textContent).includes('拖拽文件到这里'))return e;if(i[0]||l[0])return i[0]||l[0]}return null}`, [c.box], 8000);
+      if (!f) throw new Error('没找到上传封面的地方');
+      await this.cmd('DOM.enable'); await this.cmd('DOM.setFileInputFiles', { objectId: f, files: [file] }); await sleep(2500);
+      if (c.ratio) { const r = await this.exact([c.ratio, c.ratio + '推荐'], 3000, c.box, '*'); if (r) await this.press(r); }
+      const open = () => this.run(`(s)=>deep(s).some(vis)`, [c.box]);
+      for (let i = 0; i < 3 && await open(); i++) {
+        const b = await this.exact(['完成', '确认', '确定', '确认同步', '暂不设置'], i ? 2500 : 12000, c.after ? c.box + ',' + c.after : c.box, 'button,[role=button],.button,.weui-desktop-btn'); if (!b) break;
+        await this.press(b); await sleep(1800);
+      }
+      if (await open()) throw new Error('封面框没关上');
+    } catch (e) {
+      if (!(e instanceof Stop)) { const b = await this.exact(['取消', '关闭'], 800, c.box).catch(() => null); if (b) await this.press(b); else await this.key('Escape', 'Escape', 27); }
+      throw e;
+    }
+  }
+  // 有的页面放文件的框不吃直接塞的文件：点一下上传区，用页面自己弹出的选择框来放
+  async filesByClick(css, files) {
+    const o = await this.find(css, 5000); if (!o) throw new Error('没找到上传的地方');
+    const g = this.wc.debugger; let on, t; const got = new Promise((ok, no) => { on = (_e, m, p) => { if (m === 'Page.fileChooserOpened') ok(p.backendNodeId); }; g.on('message', on); t = setTimeout(() => no(new Error('选择框没打开')), 8000); });
+    await this.cmd('Page.setInterceptFileChooserDialog', { enabled: true });
+    try {
+      const [x, y] = await this.on(o, 'function(){this.scrollIntoView({block:"center"});const r=this.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}');
+      for (const type of ['mousePressed', 'mouseReleased']) await this.cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      const backendNodeId = await got; await this.cmd('DOM.enable'); await this.cmd('DOM.setFileInputFiles', { backendNodeId, files });
+    } finally { clearTimeout(t); got.catch(() => {}); g.off('message', on); await this.cmd('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {}); }
   }
   // 只听用户自己有没有点「发布」，不拦、不代点
   watch() {
@@ -170,6 +260,7 @@ class Driver {
   look() {
     return this.run(`()=>({地址:location.origin+location.pathname,上传框:deep('input[type=file]').map(e=>[e.accept,e.multiple,e.name,e.className].join(' | ')).slice(0,12),输入框:deep('input:not([type=file]),textarea,[contenteditable]').filter(vis).map(e=>[e.tagName,e.placeholder||e.getAttribute('placeholder')||e.dataset.placeholder||'',e.id,e.className].join(' | ')).slice(0,20),按钮:deep('button,[role=button],[role=tab]').filter(vis).map(e=>norm(e.textContent).slice(0,8)).slice(0,40)})`).catch(() => ({}));
   }
-  toast() { return this.run(`()=>{const m=deep('[class*="toast"],[class*="message"],[class*="notice"],[class*="Toast"],[class*="dialog"],[class*="modal"]').filter(vis).map(e=>norm(e.innerText)).join('|');return /发布成功|发表成功|提交成功|已发表/.test(m)}`).catch(() => false); }
+  // more：发完网址不变的平台，看页面上有没有出现「稿件投递成功」这类字
+  toast(more = '') { return this.run(`(more)=>{if(more&&deep('div,span,p,h1,h2,h3').some(e=>!e.children.length&&vis(e)&&new RegExp(more).test(norm(e.textContent))))return true;const m=deep('[class*="toast"],[class*="message"],[class*="notice"],[class*="Toast"],[class*="dialog"],[class*="modal"]').filter(vis).map(e=>norm(e.innerText)).join('|');return /发布成功|发表成功|提交成功|已发表|投递成功|投稿成功/.test(m)}`, [more]).catch(() => false); }
 }
 module.exports = { Driver, Stop, Relogin, sleep };
