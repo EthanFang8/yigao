@@ -1,0 +1,79 @@
+{
+  "name": "yigao",
+  "productName": "Yigao",
+  "version": "0.1.4",
+  "private": true,
+  "description": "一稿：一个作品填一次，发到各个平台，由你自己点发布",
+  "license": "GPL-2.0-only",
+  "author": "EthanFang8",
+  "homepage": "https://github.com/EthanFang8/yigao",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js image && node test/run.js video && node test/login.js && node test/sph.js && node test/edge.js && node test/fail.js && node test/update.js",
+    "dist": "node scripts/dist.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.yigao.desktop",
+    "publish": {
+      "provider": "github",
+      "owner": "EthanFang8",
+      "repo": "yigao"
+    },
+    "productName": "Yigao",
+    "executableName": "Yigao",
+    "artifactName": "Yigao-${version}-Windows.${ext}",
+    "electronVersion": "45.8.2",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE",
+      "NOTICE.md"
+    ],
+    "extraResources": [
+      "LICENSE",
+      "NOTICE.md"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "一稿",
+      "uninstallDisplayName": "一稿",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": [
+        "zh_CN",
+        "zh_TW",
+        "en_US"
+      ]
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
+}
