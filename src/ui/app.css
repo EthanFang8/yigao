@@ -94,7 +94,7 @@ main{position:relative}.top{padding-top:50px}main>h1{padding-top:54px}
 #toast{top:52px;z-index:12}.empty{color:var(--soft);padding:26px 0;text-align:center}
 .mini{display:flex;gap:8px;align-items:center;margin-left:auto}.mini .steps{margin:0}
 input::placeholder,textarea::placeholder{color:#7f97b3}
-nav .up{margin-top:auto;background:linear-gradient(#2683ff,#0a69e6);color:#fff;font-weight:600;border-radius:24px;box-shadow:0 8px 18px -8px #0a69e6b3}nav .up svg{color:#fff}nav .up:hover{background:linear-gradient(#1b78f5,#075fd3)}.pubmode nav .up span{display:none}
+nav .foot{margin-top:auto;display:flex;flex-direction:column}nav .foot small{margin:0}nav .foot .chk{min-height:32px;padding:4px 12px;font-size:13px;font-weight:500;color:var(--blue)}nav .up{background:linear-gradient(#2683ff,#0a69e6);color:#fff;font-weight:600;border-radius:24px;box-shadow:0 8px 18px -8px #0a69e6b3}nav .up svg{color:#fff}nav .up:hover{background:linear-gradient(#1b78f5,#075fd3)}.pubmode nav .up span{display:none}
 .upbg{display:grid;grid-template-rows:none;place-items:center;padding:20px;z-index:11}.box{background:#fffffff5;border-radius:24px;padding:28px;width:min(420px,100%);text-align:center;box-shadow:0 40px 90px -20px #2460a0a6;animation:pop .32s var(--spring)}.box p{color:var(--soft);margin:8px 0 18px}.box .notes{white-space:pre-line;text-align:left;color:var(--ink);background:var(--fill);border-radius:14px;padding:12px 16px;max-height:200px;overflow:auto}.box .row>button{flex:1}
 
 .more summary{padding:13px 18px;font-weight:600;cursor:pointer;display:flex;gap:10px;align-items:baseline;min-height:44px;list-style:none}.more summary::after{content:'';width:7px;height:7px;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg);margin-left:auto;align-self:center;transition:transform .2s}.more[open] summary::after{transform:rotate(225deg)}.more summary small{font-weight:400;color:var(--soft);font-size:13px}.more .sub{padding:12px 18px}
@@ -119,3 +119,4 @@ nav .up{margin-top:auto;background:linear-gradient(#2683ff,#0a69e6);color:#fff;f
 .edit>button.txt{margin:0 6px 8px}
 span.safe{color:var(--soft);font-size:13px;margin-right:-6px;white-space:nowrap}main>.tip+.tip{margin-top:-12px}
 .pv{position:sticky;top:26px}
+.pubmode nav .foot .chk{display:none}

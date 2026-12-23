@@ -13,9 +13,9 @@ const { _electron } = require(process.env.PW || 'playwright'); const sleep = ms 
   let [a, p] = await open(env);
   try {
     await sleep(1500); assert.equal(await p.locator('nav .up').count(), 0, '旧版本不能提示更新');
-    await p.click('nav [data-go=accounts]'); await p.click('[data-a=upcheck]'); await p.waitForSelector('text=已经是最新版');
+    assert.match(await p.textContent('nav .foot'), /版本 \d.*检查更新/); await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/r-up0.png` }); await p.click('nav [data-a=upcheck]'); await p.waitForSelector('nav >> text=已经是最新版');
     up = false; await p.click('[data-a=upcheck]'); await p.waitForSelector('text=没连上更新服务器', { timeout: 20000 }); up = true;
-    version = '9.0.0'; await p.click('[data-a=upcheck]'); await p.waitForSelector('nav .up'); assert(!hits.some(h => h.endsWith('.exe')), '没点就不能下载');
+    version = '9.0.0'; await p.click('[data-a=upcheck]'); for (const v of ['write', 'drafts', 'history', 'accounts']) { await p.click(`nav [data-go=${v}]`); await p.waitForSelector('nav .up >> text=更新到 9.0.0'); } assert.equal(await p.locator('[data-a=upcheck]').count(), 0, '不能两处重复'); assert.equal(await p.locator('#up').isVisible(), false, '不能自己弹窗'); assert(!hits.some(h => h.endsWith('.exe')), '没点就不能下载');
     // 登录一个账号，写点草稿
     await a.evaluate(({ session }) => { global.__t.accounts.push({ id: 'u1', k: 'dy', name: '主号' }); return session.fromPartition('persist:acc-u1').cookies.set({ url: 'https://creator.douyin.com', name: 'sessionid_dy', value: '1', expirationDate: Date.now() / 1000 + 9e5 }); });
     await a.evaluate((_e, d) => require('fs').writeFileSync(d + '/accounts.json', JSON.stringify(global.__t.accounts)), data).catch(() => fs.writeFileSync(data + '/accounts.json', JSON.stringify([{ id: 'u1', k: 'dy', name: '主号' }])));
