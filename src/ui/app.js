@@ -172,6 +172,9 @@ const UP={on:false,s:'none'};
 const upNav=()=>`<div class="foot">${['has','down','ready'].includes(UP.s)?`<button class="up" data-a="upopen" title="更新到 ${E(UP.version)}">${ic('up')}<span>${UP.s==='down'?`正在下载 ${UP.pct}%`:`更新到 ${E(UP.version)}`}</span></button>`:`<small>${UP.s==='latest'?'已经是最新版':UP.s!=='check'&&UP.msg?E(UP.msg):`版本 ${E(S.ver||'')}`}</small>${UP.on?`<button class="chk" data-a="upcheck" ${UP.s==='check'?'disabled':''}>${UP.s==='check'?'正在检查':'检查更新'}</button>`:''}`}</div>`;
 const upBox=()=>`<h2>一稿 ${E(UP.version)}</h2>${UP.notes?`<p class="notes">${E(UP.notes)}</p>`:''}<p>更新时软件会自动重开，登录、草稿和记录都保留。</p>${UP.s==='down'?`<div class="prog"><i style="width:${UP.pct}%"></i></div><p style="margin:10px 0 18px">正在下载 ${UP.pct}%</p>`:''}${UP.msg?`<p style="color:var(--warn)">${E(UP.msg)}</p>`:''}<div class="row"><button class="sec" data-a="upclose">${UP.s==='down'?'后台下载':'以后再说'}</button>${UP.s==='down'?'':`<button class="go" data-a="uprun">${UP.s==='ready'?'重开并更新':'更新'}</button>`}</div>`;
 const pack=o=>o&&{path:o.path,name:o.name,kind:o.kind,u:o.u},work=()=>({kind:S.kind,title:S.title,body:S.body,tags:S.tags,media:S.media.map(pack),cover:pack(S.cover)||null,ai:S.ai,over:S.over,exs:S.exs,pm:S.pm,r0:S.r0});
+// 两份内容一不一样。只点开看过会留下空的设置，不算改
+const tidyUp=v=>Array.isArray(v)?v.map(tidyUp):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,tidyUp(v[k])]).filter(([,x])=>x!==undefined&&x!==null&&x!==''&&!(typeof x==='object'&&!Array.isArray(x)&&!Object.keys(x).length))):v;
+const sameWork=(a,b)=>{const f=o=>JSON.stringify(tidyUp(Object.fromEntries(Object.keys(work()).map(k=>[k,o[k]]))));return f(a)===f(b)};
 // 自动存：内容变了才写。空的不留在草稿箱里
 let sv,last='';function save(now){clearTimeout(sv);if(!S.ready)return;const f=()=>{save.t=undefined;
  const pf=JSON.stringify([S.on,S.accOn]);if(pf!==save.p){save.p=pf;api.savePrefs({on:S.on,accOn:S.accOn})}
@@ -238,8 +241,10 @@ const A={
  copy(d){const j=J(),w=W(j);did.add(j.id+d.w);api.copy(d.w==='t'?(short(j)?tidy(w.title):w.title):w.full);draw();toast(d.w==='t'?'标题已复制':'正文和话题已复制')},
  async finish(){const left=S.jobs.filter(j=>!['done','skip'].includes(j.s)).length;if(left&&!A.f){A.f=1;setTimeout(()=>A.f=0,5000);return toast(`还有 ${left} 个没发，再点一次就收工`)}A.f=0;
   const r=S.jobs.map(j=>({k:j.k,acc:j.acc,s:j.s==='done'?'done':'skip'})),any=r.some(x=>x.s==='done');
-  const {w:_w,id,...w}=S.sent;S.hist=await api.finish({t:w.title||w.body.slice(0,20),d:Date.now(),thumb:S.thumb,r,w});S.jobs=[];S.job=null;
-  if(any&&id){S.drafts=S.drafts.filter(d=>d.id!==id);await api.delDraft(id);if(S.id===id){clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}}S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发')},
+  save(1);const {w:_w,id,...w}=S.sent;S.hist=await api.finish({t:w.title||w.body.slice(0,20),d:Date.now(),thumb:S.thumb,r,w});S.jobs=[];S.job=null;
+  // 点了「去发布」以后又改过的，留在草稿箱，不跟着删
+  save(1);const d=S.drafts.find(d=>d.id===id),kept=any&&!!d&&!sameWork(d,w);
+  if(any&&id&&!kept){S.drafts=S.drafts.filter(d=>d.id!==id);await api.delDraft(id);if(S.id===id){clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}}S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发');else if(kept)toast('发布时你又改过，改的那份还在草稿箱')},
  async again(d){const x=S.hist[d.i],rest=x.r.filter(r=>r.s!=='done'),w=structuredClone(x.w);if(!w.exs){w.exs={dy:w.ex||{}};w.r0='orig'}delete w.ex;for(const e of Object.values(w.exs))delete e.when;
   w.media=await api.live(w.media.map(o=>typeof o==='string'?{path:o,kind:w.kind}:o));w.cover=w.cover?(await api.live([w.cover]))[0]:null;put(w);S.name='';
   if(rest.length)K.forEach(k=>S.on[k]=rest.some(r=>r.k===k));go('write');toast(S.media.some(o=>o.gone)?'有的图片或视频已经不在原来的位置，请重新加':rest.length?'已选好没发的平台':'已放回来，改一改再发')},
