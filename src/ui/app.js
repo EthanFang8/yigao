@@ -175,6 +175,14 @@ const pack=o=>o&&{path:o.path,name:o.name,kind:o.kind,u:o.u},work=()=>({kind:S.k
 // 两份内容一不一样。只点开看过会留下空的设置，不算改
 const tidyUp=v=>Array.isArray(v)?v.map(tidyUp):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,tidyUp(v[k])]).filter(([,x])=>x!==undefined&&x!==null&&x!==''&&!(typeof x==='object'&&!Array.isArray(x)&&!Object.keys(x).length))):v;
 const sameWork=(a,b)=>{const f=o=>JSON.stringify(tidyUp(Object.fromEntries(Object.keys(work()).map(k=>[k,o[k]]))));return f(a)===f(b)};
+// 这一轮发布的记录。rid 一轮一个，存多少次都只有一条
+const anyDone=()=>S.jobs.some(j=>j.s==='done');
+const entry=()=>{const {w:_w,id,...w}=S.sent;return{rid:S.run.rid,t:w.title||w.body.slice(0,20),d:S.run.d??=Date.now(),thumb:S.run.thumb,r:S.jobs.map(j=>({k:j.k,acc:j.acc,s:j.s==='done'?'done':'skip'})),w}};
+// 哪个平台一发出去就记下来，没点收工、关了软件也不会漏
+const logJobs=()=>{if(!anyDone()||!S.jobs.every(j=>S.sent?.w[j.id]))return;const k=S.jobs.map(j=>j.s==='done').join();if(k!==S.run.k){S.run.k=k;api.log(entry())}};
+// 发出去的草稿收掉。点了「去发布」以后又改过的留着，返回 false
+async function clearSent({id,w:_w,...w}){save(1);const d=id&&S.drafts.find(d=>d.id===id);if(!d)return true;if(!sameWork(d,w))return false;
+ S.drafts=S.drafts.filter(d=>d.id!==id);await api.delDraft(id);if(S.id===id){clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}return true}
 // 自动存：内容变了才写。空的不留在草稿箱里
 let sv,last='';function save(now){clearTimeout(sv);if(!S.ready)return;const f=()=>{save.t=undefined;
  const pf=JSON.stringify([S.on,S.accOn]);if(pf!==save.p){save.p=pf;api.savePrefs({on:S.on,accOn:S.accOn})}
@@ -224,10 +232,12 @@ const A={
  cut(){const k=S.cur,o=O(),keep={...o};o.tags=o.tags.slice(0,2);let b=[...o.body];while(b.length&&wt(full(k))>P[k].w){b.pop();o.body=b.join('')+'…'}draw();toast('截短了，看看通不通顺',()=>{S.over[k]=keep;draw()})},
  async start(){const live=S.jobs.filter(j=>!['done','skip'].includes(j.s));if(live.length&&!A.sure){A.sure=1;setTimeout(()=>A.sure=0,5000);return toast('上一个作品还有没发完的，再点一次就换成这个')}A.sure=0;
   if(A.busy)return;A.busy=1;const btn=$('#next');btn.disabled=true;btn.textContent='正在准备';let bad0=0;const memo={},cut=async(o,k)=>{try{return await crop(o,k,memo)}catch{bad0++;return o}};
-  try{save(1);S.thumb=S.media[0].tn||'';thumb(ok()[0]).then(t=>S.thumb=t);const w={},t=[];
+  try{save(1);const run={rid:uid(),thumb:S.media[0].tn||''};thumb(ok()[0]).then(t=>run.thumb=t);const w={},t=[];
   for(const k of sel()){const list=S.kind==='video'?mediaOf(k):await Promise.all(mediaOf(k).map(o=>cut(o,k))),cv=S.kind==='video'&&COVER[k]&&S.cover&&!S.cover.gone?await cut(S.cover,k):null,ex={...S.exs[k]};if(!hasWhen(k))delete ex.when;if(!hasSay(k))delete ex.state;if(ex.zone==='我到页面里自己选')ex.zone='';
    for(const a of pickd(k)){const id=uid();w[id]={list,title:T(k).trim(),full:full(k),when:ex.when};t.push({id,k,acc:a.id,w:{kind:S.kind,title:T(k).trim(),body:B(k).trim(),text:text(k).trim(),tags:G(k),media:list.map(o=>o.id),cover:cv?.id||'',ex}})}}
-  S.sent={id:S.id,...structuredClone(work()),w};S.jobs=await api.start({ordered:S.order.join()!==K.join()},t);S.job=S.jobs[0]?.id;S.view='publish';draw(1);if(bad0)toast('有图片裁不了，先用了原图')}finally{A.busy=0}},
+  // 上一个没点收工：先记好、收掉它的草稿，再换成这个
+  const prev=S.sent;if(anyDone()){S.hist=await api.log(entry());if(prev.id!==S.id)await clearSent(prev)}
+  S.sent={id:S.id,...structuredClone(work()),w};S.run=run;S.jobs=await api.start({ordered:S.order.join()!==K.join()},t);S.job=S.jobs[0]?.id;S.view='publish';draw(1);if(bad0)toast('有图片裁不了，先用了原图')}finally{A.busy=0}},
  job(d){S.job=d.id;draw()},wide(){S.wide=!S.wide;draw()},
  async mark(d){const j=J();await api.mark(j.id,d.s);j.s=d.s;next();draw()},
  async retry(){const j=J();j.s='fill';draw();await api.retry(j.id);sync()},
@@ -239,12 +249,9 @@ const A={
  async diaglogin(){toast(await api.diag('login')?'已复制，里面没有账号和登录内容，可以发给开发者':'没有可复制的信息')},
  async diag(){toast(await api.diag(J().id)?'已复制，里面没有账号和作品内容，可以发给开发者':'没有可复制的信息')},
  copy(d){const j=J(),w=W(j);did.add(j.id+d.w);api.copy(d.w==='t'?(short(j)?tidy(w.title):w.title):w.full);draw();toast(d.w==='t'?'标题已复制':'正文和话题已复制')},
- async finish(){const left=S.jobs.filter(j=>!['done','skip'].includes(j.s)).length;if(left&&!A.f){A.f=1;setTimeout(()=>A.f=0,5000);return toast(`还有 ${left} 个没发，再点一次就收工`)}A.f=0;
-  const r=S.jobs.map(j=>({k:j.k,acc:j.acc,s:j.s==='done'?'done':'skip'})),any=r.some(x=>x.s==='done');
-  save(1);const {w:_w,id,...w}=S.sent;S.hist=await api.finish({t:w.title||w.body.slice(0,20),d:Date.now(),thumb:S.thumb,r,w});S.jobs=[];S.job=null;
-  // 点了「去发布」以后又改过的，留在草稿箱，不跟着删
-  save(1);const d=S.drafts.find(d=>d.id===id),kept=any&&!!d&&!sameWork(d,w);
-  if(any&&id&&!kept){S.drafts=S.drafts.filter(d=>d.id!==id);await api.delDraft(id);if(S.id===id){clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}}S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发');else if(kept)toast('发布时你又改过，改的那份还在草稿箱')},
+ async finish(){if(!S.jobs.length)return;const left=S.jobs.filter(j=>!['done','skip'].includes(j.s)).length;if(left&&!A.f){A.f=1;setTimeout(()=>A.f=0,5000);return toast(`还有 ${left} 个没发，再点一次就收工`)}A.f=0;
+  const any=anyDone(),sent=S.sent,x=entry();S.jobs=[];S.job=null;S.hist=await api.finish(x);S.jobs=[];const kept=any&&!await clearSent(sent);
+  S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发');else if(kept)toast('发布时你又改过，改的那份还在草稿箱')},
  async again(d){const x=S.hist[d.i],rest=x.r.filter(r=>r.s!=='done'),w=structuredClone(x.w);if(!w.exs){w.exs={dy:w.ex||{}};w.r0='orig'}delete w.ex;for(const e of Object.values(w.exs))delete e.when;
   w.media=await api.live(w.media.map(o=>typeof o==='string'?{path:o,kind:w.kind}:o));w.cover=w.cover?(await api.live([w.cover]))[0]:null;put(w);S.name='';
   if(rest.length)K.forEach(k=>S.on[k]=rest.some(r=>r.k===k));go('write');toast(S.media.some(o=>o.gone)?'有的图片或视频已经不在原来的位置，请重新加':rest.length?'已选好没发的平台':'已放回来，改一改再发')},
@@ -277,7 +284,7 @@ document.addEventListener('pointermove',e=>{if(!drag)return;shift(drag.ox>1?(dra
 document.addEventListener('drop',async e=>{e.preventDefault();mark0();const dk=e.dataTransfer.getData('x-k'),du=e.dataTransfer.getData('x-u');if(dk){const t=e.target.closest('#plats li');if(t&&t.dataset.k!==dk)move(dk,S.order.indexOf(t.dataset.k));return}
  if(du){const t=e.target.closest('#ms .mt');if(t&&t.dataset.u!==du){const q=pm(S.cur),l=pool(S.cur).map(o=>o.u),to=l.indexOf(t.dataset.u);l.splice(l.indexOf(du),1);l.splice(to,0,du);q.o=l;S.pi[S.cur]=0;draw()}return}
  if(S.view!=='write')return;const i=e.dataTransfer.getData('x-i');if(i!==''){const t=e.target.closest('.media>div:not(.cvr)');if(t){const o=S.media.splice(i,1)[0];S.media.splice(t.dataset.i,0,o);draw()}return}if(e.dataTransfer.files.length)add(await api.addPaths(e.dataTransfer.files))});
-api.on('jobs',l=>{if(!S.jobs.length&&!l.length)return;const was=J()?.s;S.jobs=l.map(j=>({...j,clicked:S.jobs.find(x=>x.id===j.id)?.clicked}));if(!S.jobs.length)return;if(!J())S.job=l[0].id;const now=J().s;if(was!==now&&now==='done'){toast(P[J().k].n+'已提交');next()}if(S.view==='publish')draw()});
+api.on('jobs',l=>{if(!S.jobs.length&&!l.length)return;const was=J()?.s;S.jobs=l.map(j=>({...j,clicked:S.jobs.find(x=>x.id===j.id)?.clicked}));if(!S.jobs.length)return;logJobs();if(!J())S.job=l[0].id;const now=J().s;if(was!==now&&now==='done'){toast(P[J().k].n+'已提交');next()}if(S.view==='publish')draw()});
 api.on('accounts',l=>{const old=S.acc.map(a=>a.id);S.acc=l;l.forEach(a=>{if(old.length+1&&!old.includes(a.id)&&S.ready){S.on[a.k]=true}});if(S.ready&&$('#login').hidden)draw()});
 api.on('fails',l=>{S.fails=l;if(S.ready&&S.view==='accounts'&&$('#login').hidden)draw()});
 api.on('flush',()=>save(1));

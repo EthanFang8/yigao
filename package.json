@@ -10,7 +10,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/store.js && node test/edit.js && node test/run.js image && node test/run.js video && node test/login.js && node test/sph.js && node test/edge.js && node test/fail.js && node test/update.js && node test/more.js && node test/when.js fill && node test/when.js hop",
+    "test": "node test/store.js && node test/edit.js && node test/record.js && node test/run.js image && node test/run.js video && node test/login.js && node test/sph.js && node test/edge.js && node test/fail.js && node test/update.js && node test/more.js && node test/when.js fill && node test/when.js hop",
     "dist": "node scripts/dist.js"
   },
   "devDependencies": {

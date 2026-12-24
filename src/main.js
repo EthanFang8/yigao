@@ -329,7 +329,9 @@ const H = {
   zoom(_e, z) { zoomBy = z; place(); },
   mark(_e, id, s) { const j = jobs.find(j => j.id === id); if (!j || !['done', 'skip'].includes(s)) return; j.s = s; j.msg = ''; j.d?.close(); drop(j.view); if (j.tab && s === 'skip') edges[j.k]?.close(); pushJobs(); },
   retry(_e, id) { const j = jobs.find(j => j.id === id); if (!j) return; j.s = 'wait'; j.clicked = 0; j.out = false; for (const x of jobs) x.show = x === j; runJob(j); },
-  finish(_e, entry) { if (entry) { history.unshift(entry); history = history.slice(0, 200); write('history', history); } closeJobs(); work = null; return history; },
+  // 「发过的」：哪个平台一发出去就记，不等收工。rid 是这一轮的编号，同一轮只有一条，后面只更新
+  log(_e, entry) { const i = history.findIndex(x => x.rid && x.rid === entry.rid); if (i < 0) history.unshift(entry); else history[i] = entry; history = history.slice(0, 200); write('history', history); return history; },
+  finish(_e, entry) { if (entry) H.log(_e, entry); closeJobs(); work = null; return history; },
   force(_e, id) { const j = jobs.find(j => j.id === id); if (j) j.force = true; },
   // 用电脑自己的浏览器打开同一个发布页，剩下的由用户在那边做
   outside(_e, id) { const j = jobs.find(j => j.id === id); if (!j) return; const u = pageOf(j.a, j.w); j.run++; if (isExt(j.k)) { if (j.tab) edges[j.k]?.close(); j.tab = null; j.manual = true; } j.out = true; j.d?.close(); drop(j.view); j.s = 'ready'; j.msg = ''; pushJobs(); return shell.openExternal(u); },
