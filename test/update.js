@@ -26,9 +26,12 @@ const { _electron } = require(process.env.PW || 'playwright'); const sleep = ms 
     // 文件被改过：拒绝，不安装
     await p.click('[data-a=uprun]'); await p.waitForSelector('text=下载的文件不完整', { timeout: 20000 }); assert(!fs.existsSync(cfg + '.ran'));
     corrupt = false; await p.click('[data-a=upclose]'); await p.click('nav [data-go=write]'); await p.fill('#title', '更新前写的标题'); await p.click('nav .up');
+    // 草稿没存上：先不装，存好了再点就行
+    const jam = on => a.evaluate((_e, on) => { const fs = process.mainModule.require('fs'); fs.__o ||= fs.openSync; fs.openSync = on ? (p, ...x) => { if (/drafts\.json\.tmp$/.test(p)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return fs.__o(p, ...x); } : fs.__o; }, on);
+    await jam(true); await p.click('[data-a=upclose]'); await p.fill('#title', '更新前又改了'); await p.click('nav .up'); await p.click('[data-a=uprun]'); await p.waitForSelector('text=还没存上，存好了再点一次就装', { timeout: 20000 }); assert(!fs.existsSync(cfg + '.ran')); await jam(false);
     const closed = a.waitForEvent('close', { timeout: 20000 }); await p.click('[data-a=uprun]'); await closed;
     const ran = JSON.parse(fs.readFileSync(cfg + '.ran')); assert(ran.o.isSilent && ran.o.isForceRunAfter); assert(crypto.createHash('sha512').update(fs.readFileSync(ran.file)).digest('base64') === sha);
-    [a, p] = await open(env); await p.waitForSelector('.sw[data-k=dy]'); assert.equal(await p.inputValue('#title'), '更新前写的标题'); assert.equal(await a.evaluate(async ({ session }) => (await session.fromPartition('persist:acc-u1').cookies.get({ name: 'sessionid_dy' })).length), 1, '登录要留着'); await a.close();
+    [a, p] = await open(env); await p.waitForSelector('.sw[data-k=dy]'); assert.equal(await p.inputValue('#title'), '更新前又改了'); assert.equal(await a.evaluate(async ({ session }) => (await session.fromPartition('persist:acc-u1').cookies.get({ name: 'sessionid_dy' })).length), 1, '登录要留着'); await a.close();
     // 没填更新地址：不出现，也不联网
     hits = []; [a, p] = await open({ ...env, YIGAO_UPDATE: '' }); await sleep(1500); await p.click('nav [data-go=accounts]'); assert.equal(await p.locator('[data-a=upcheck],nav .up').count(), 0); assert.equal(hits.length, 0); console.log('更新测试通过');
   } catch (e) { console.log('失败', e.message); await p.screenshot({ path: '/tmp/shots/r-upfail.png' }).catch(() => {}); process.exitCode = 1; }

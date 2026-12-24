@@ -41,7 +41,8 @@ module.exports = ({ send, busy, beforeInstall, test }) => {
     }
     working = false;
     if (busy()) return push({ msg: '已下载好。发完手上的作品，再点一次就装' });
-    await beforeInstall(); u.quitAndInstall(true, true);
+    if (!await beforeInstall()) return push({ msg: '已下载好。草稿或账号还没存上，存好了再点一次就装' });
+    u.quitAndInstall(true, true);
   }
   const a = setTimeout(check, test ? 500 : 6000), b = setInterval(check, 6 * 3600e3);
   return { state: () => st, check: () => check(true), run, stop() { clearTimeout(a); clearInterval(b); } };

@@ -11,13 +11,16 @@ if (TEST) TEST.patch(P);
 app.setName('Yigao');
 app.setPath('userData', process.env.YIGAO_DATA && !app.isPackaged ? process.env.YIGAO_DATA : path.join(app.getPath('appData'), 'Yigao'));
 if (process.platform === 'win32') app.setAppUserModelId('app.yigao.desktop');
-if (!app.requestSingleInstanceLock()) app.quit();
+const first = app.requestSingleInstanceLock(); if (!first) app.quit(); // 已经开着一个，这个马上退，也别去碰存档
 protocol.registerSchemesAsPrivileged([{ scheme: 'yigao-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } }]);
 
 /* ---------- 本机存档 ---------- */
-const file = n => path.join(app.getPath('userData'), n + '.json');
-const read = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return d; } };
-const write = (n, v) => { const t = file(n) + '.tmp'; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, file(n)); };
+const NAMES = { drafts: '草稿', accounts: '账号列表', history: '发过的记录', prefs: '设置' };
+const store = require('./store')({
+  dir: () => app.getPath('userData'), onChange: l => send('unsaved', l.filter(x => NAMES[x.n])),
+  locked: n => !!NAMES[n] && (TEST ? !!TEST.locked?.(n) : dialog.showMessageBoxSync({ type: 'warning', title: '一稿', message: `${NAMES[n]}的文件现在打不开`, detail: '可能正被杀毒、同步或备份软件占着。等几秒再试一次就好。\n先打开软件的话，这一项会暂时用上一次的备份，或者是空的。原来的文件会留着，不会被盖掉。', buttons: ['再试一次', '先打开软件'], defaultId: 0, cancelId: 1, noLink: true }) === 0)
+});
+const { file, read, write } = store;
 let accounts = [], history = [], fails = {}, drafts = [], prefs = {}, win, up;
 const media = new Map();
 // 裁好的图放在自己的临时文件夹里，原图不动，每次开软件时清掉
@@ -25,6 +28,7 @@ const cropDir = () => path.join(app.getPath('userData'), 'crops');
 /* 草稿箱。旧版只有一份 draft.json，第一次打开新版时搬进来，旧文件不动 */
 function loadDrafts() {
   const l = read('drafts', null); if (Array.isArray(l?.list)) return l.list;
+  if (fs.existsSync(file('drafts')) || store.broken.some(b => b.n === 'drafts')) return []; // 新草稿箱坏了，别把很久以前那份翻出来
   const d = read('draft', null); if (!d || !(d.title || d.body || d.tags?.length || d.media?.length)) return [];
   let at = Date.now(); try { at = fs.statSync(file('draft')).mtimeMs; } catch {}
   return [{ ...d, id: crypto.randomUUID(), at, r0: 'orig', exs: { dy: d.ex || {} }, ex: undefined }];
@@ -265,9 +269,12 @@ async function startWork(w, targets) {
 /* ---------- 给界面用的接口 ---------- */
 const H = {
   async load() {
-    return { accounts: await accountList(), history, fails: Object.keys(fails), drafts, draft: openDraft(drafts.find(d => d.id === prefs.cur)), prefs, version: app.getVersion(), update: up.state() };
+    return { accounts: await accountList(), history, fails: Object.keys(fails), drafts, draft: openDraft(drafts.find(d => d.id === prefs.cur)), prefs, version: app.getVersion(), update: up.state(), unsaved: store.state().filter(x => NAMES[x.n]), broken: store.broken.filter(b => NAMES[b.n]).map(({ n, how }) => ({ n, how })) };
   },
   upCheck: () => up.check(), upRun: () => up.run(),
+  saveAgain: () => store.flush(),
+  // 打开放着坏文件的文件夹，好让用户把它发给开发者
+  showBroken() { const b = store.broken.find(b => NAMES[b.n] && fs.existsSync(b.file)); if (b) shell.showItemInFolder(b.file); else shell.openPath(app.getPath('userData')); },
   // 草稿：每份单独存。内容空的不留
   saveDraft(_e, d, cur) {
     if (cur !== undefined && prefs.cur !== cur) { prefs.cur = cur; write('prefs', prefs); }
@@ -345,11 +352,12 @@ const H = {
 app.on('session-created', s => s.setSpellCheckerEnabled(false)); // 不为拼写检查去下载词典
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
+  if (!first) return;
   accounts = read('accounts', []); history = read('history', []); fails = read('login-fails', {}); modes = loadModes(); prefs = read('prefs', {}); drafts = loadDrafts(); if (drafts.length) { saveDrafts(); if (!('cur' in prefs)) { prefs.cur = drafts[0].id; write('prefs', prefs); } }
   try { fs.rmSync(cropDir(), { recursive: true, force: true }); } catch {}
   protocol.handle('yigao-media', r => serve(media.get(new URL(r.url).pathname.slice(1)), r.headers.get('range')));
   up = require('./update')({ send, test: TEST, busy: () => jobs.some(j => !['done', 'skip'].includes(j.s)),
-    async beforeInstall() { closeJobs(); send('flush'); await sleep(400); await Promise.all([keepLogins(), closeEdges()]); kept = true; } });
+    async beforeInstall() { send('flush'); await sleep(400); store.flush(); if (store.pending().some(n => NAMES[n])) return false; closeJobs(); await Promise.all([keepLogins(), closeEdges()]); kept = true; return true; } });
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 1020, minHeight: 680, show: false, backgroundColor: '#e9f3ff', title: '一稿',
@@ -379,7 +387,15 @@ async function keepLogins() {
     await ck.flushStore().catch(() => {});
   }
 }
-let kept = false;
+let kept = false, quitting = false;
 // 关窗口时先把刚写的存好，再存登录、关专用窗口
-app.on('before-quit', e => { if (kept) return; e.preventDefault(); kept = true; send('flush'); Promise.race([Promise.all([sleep(250), keepLogins(), closeEdges()]), sleep(4000)]).finally(() => app.quit()); });
-if (TEST) global.__t = { get jobs() { return jobs; }, get login() { return login; }, get modes() { return modes; }, get accounts() { return accounts; }, get win() { return win; } };
+app.on('before-quit', async e => {
+  if (kept) return; e.preventDefault(); if (quitting) return; quitting = true; send('flush'); await sleep(250);
+  while (!store.flush()) { // 还有没存上的，关掉就真没了，先问一声
+    const l = store.pending().filter(n => NAMES[n]).map(n => NAMES[n]); if (!l.length) break;
+    const r = TEST ? TEST.quit?.(l) ?? 2 : (await dialog.showMessageBox({ type: 'warning', title: '一稿', message: `${l.join('、')}还没存上`, detail: '现在关掉，最近改的会丢。先看看硬盘是不是满了，再存一次。', buttons: ['再存一次', '回到一稿', '不存了，关掉'], defaultId: 0, cancelId: 1, noLink: true })).response;
+    if (r === 1) { quitting = false; win.show(); return; } if (r === 2) break;
+  }
+  kept = true; Promise.race([Promise.all([keepLogins(), closeEdges()]), sleep(4000)]).finally(() => app.quit());
+});
+if (TEST) global.__t = { get jobs() { return jobs; }, get login() { return login; }, get modes() { return modes; }, get accounts() { return accounts; }, get win() { return win; }, get store() { return store; } };

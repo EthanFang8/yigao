@@ -120,3 +120,6 @@ nav .foot{margin-top:auto;display:flex;flex-direction:column}nav .foot small{mar
 span.safe{color:var(--soft);font-size:13px;margin-right:-6px;white-space:nowrap}main>.tip+.tip{margin-top:-12px}
 .pv{position:sticky;top:26px}
 .pubmode nav .foot .chk{display:none}
+.alarm{position:sticky;top:46px;z-index:4;margin:46px 0 -14px;box-shadow:0 0 0 .5px #1a4a8024,0 10px 24px -14px #2460a066}.alarm.tip span{flex:1 1 300px}.alarm+.top{padding-top:18px}.alarm+h1{padding-top:22px}.pubmode .alarm{margin-bottom:0}.pubmode .alarm+.top{padding-top:4px}
+
+.alarm.alarm{animation:none}

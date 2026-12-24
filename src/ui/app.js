@@ -158,8 +158,16 @@ const ro=new ResizeObserver(()=>rect());
 function rect(){const h=document.getElementById('lhole')||document.getElementById('hole');const toastUp=false;if(!h||toastUp){api.pane({x:0,y:0,width:0,height:0});return}const r=h.getBoundingClientRect();api.pane({x:r.x,y:r.y,width:r.width,height:r.height})}
 function sync(){ro.disconnect();if(!$('#up').hidden)return;const h=document.getElementById('lhole')||document.getElementById('hole');if(h){ro.observe(h);api.show(h.id==='lhole'?'login':S.job)}else api.show(null);rect()}
 function draw(top){$('#app').classList.toggle('pubmode',S.view==='publish'&&S.jobs.length>0);$('#nav').innerHTML='<b><span class="logo" style="background:linear-gradient(160deg,#57b4ff,#5a5cf0);--g:#5a5cf08c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 4 3.500 11l6.500 3 3 6.500zM20 4l-10 10"/></svg></span>一稿</b>'+[['write','写作品'],['drafts','草稿箱'],['history','发过的'],['accounts','账号']].map(([v,l])=>`<button data-go="${v}" title="${l}" ${(v===S.view||(v==='write'&&['tune','publish'].includes(S.view)))?'aria-current="page"':''}>${ic(v)}${l}</button>`).join('')+upNav();
- const a=document.activeElement,f=a?.id,q=f&&a.selectionStart!=null?a.selectionStart:null,st=$('#main').scrollTop;$('#main').innerHTML=V[S.view]();$('#main').classList.toggle('in',!!top);const n=f&&document.getElementById(f);if(n){n.focus();if(q!=null)try{n.setSelectionRange(q,q)}catch{}}
+ const a=document.activeElement,f=a?.id,q=f&&a.selectionStart!=null?a.selectionStart:null,st=$('#main').scrollTop;$('#main').innerHTML=alarm()+V[S.view]();$('#main').classList.toggle('in',!!top);const n=f&&document.getElementById(f);if(n){n.focus();if(q!=null)try{n.setSelectionRange(q,q)}catch{}}
  $('#main').scrollTop=top?0:st;sync();save()}
+// 存不上、文件坏了，在每一页顶上说清楚，直到存好或用户点知道了
+const NM={drafts:'草稿',accounts:'账号列表',history:'发过的记录',prefs:'设置'},SV={un:[],br:[]},nm=l=>l.map(x=>NM[x.n]).join('、');
+const WHY=l=>l.some(x=>x.code==='ENOSPC')?'硬盘满了，先清出一点空间':l.some(x=>['EPERM','EACCES','EBUSY','EROFS'].includes(x.code))?'文件可能被杀毒、同步或备份软件占着':'电脑没让写进去';
+const alarm=()=>{const bak=SV.br.filter(x=>x.how==='bak'),no=SV.br.filter(x=>x.how!=='bak');
+ return SV.un.length?`<div class="tip bad alarm" role="alert"><span><b>${nm(SV.un)}没存上。</b>${WHY(SV.un)}。一稿会一直自动再存，存好之前先别关软件。</span><button data-a="saveagain">再存一次</button></div>`
+ :SV.br.length?`<div class="tip ${no.length?'bad':'warn'} alarm" role="alert"><span>${bak.length?`<b>${nm(bak)}的文件坏了，</b>已换回上一次存好的那份，最后改的一点可能不在。`:''}${no.length?`<b>${nm(no)}的文件坏了，</b>读不出来，也没有备份能用。坏的那份还留着，没有盖掉${no.some(x=>x.n==='accounts')?'。各平台要重新登录':''}。`:''}</span>${no.length?'<button data-a="showbroken">看坏的那份</button>':''}<button data-a="alarmok">知道了</button></div>`:''};
+// 只换这一条，不重画整页，免得打断正在打的字
+const alarmUp=()=>{$('#main>.alarm')?.remove();$('#main').insertAdjacentHTML('afterbegin',alarm());sync()};
 const UP={on:false,s:'none'};
 const upNav=()=>`<div class="foot">${['has','down','ready'].includes(UP.s)?`<button class="up" data-a="upopen" title="更新到 ${E(UP.version)}">${ic('up')}<span>${UP.s==='down'?`正在下载 ${UP.pct}%`:`更新到 ${E(UP.version)}`}</span></button>`:`<small>${UP.s==='latest'?'已经是最新版':UP.s!=='check'&&UP.msg?E(UP.msg):`版本 ${E(S.ver||'')}`}</small>${UP.on?`<button class="chk" data-a="upcheck" ${UP.s==='check'?'disabled':''}>${UP.s==='check'?'正在检查':'检查更新'}</button>`:''}`}</div>`;
 const upBox=()=>`<h2>一稿 ${E(UP.version)}</h2>${UP.notes?`<p class="notes">${E(UP.notes)}</p>`:''}<p>更新时软件会自动重开，登录、草稿和记录都保留。</p>${UP.s==='down'?`<div class="prog"><i style="width:${UP.pct}%"></i></div><p style="margin:10px 0 18px">正在下载 ${UP.pct}%</p>`:''}${UP.msg?`<p style="color:var(--warn)">${E(UP.msg)}</p>`:''}<div class="row"><button class="sec" data-a="upclose">${UP.s==='down'?'后台下载':'以后再说'}</button>${UP.s==='down'?'':`<button class="go" data-a="uprun">${UP.s==='ready'?'重开并更新':'更新'}</button>`}</div>`;
@@ -239,6 +247,7 @@ const A={
  logindone(){api.loginDone()},logincancel(){api.loginCancel();closeLogin()},
  async delacc(d){await api.removeAccount(d.id)},about(){api.about()},
  upopen(){$('#up').innerHTML=`<div class="box">${upBox()}</div>`;$('#up').hidden=false;api.show(null)},upclose(){$('#up').hidden=true;sync()},uprun(){api.upRun()},upcheck(){api.upCheck()},
+ async saveagain(){save(1);if(!await api.saveAgain())toast('还是没存上')},showbroken(){api.showBroken()},alarmok(){SV.br=[];alarmUp()},
  undo(){$('#toast').hidden=true;undo?.()}};
 function closeLogin(){$('#login').hidden=true;$('#login').innerHTML='';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)return go(b.dataset.go);const a=b.dataset.a;if(a)A[a]?.(b.dataset,b)});
@@ -267,8 +276,9 @@ api.on('jobs',l=>{if(!S.jobs.length&&!l.length)return;const was=J()?.s;S.jobs=l.
 api.on('accounts',l=>{const old=S.acc.map(a=>a.id);S.acc=l;l.forEach(a=>{if(old.length+1&&!old.includes(a.id)&&S.ready){S.on[a.k]=true}});if(S.ready&&$('#login').hidden)draw()});
 api.on('fails',l=>{S.fails=l;if(S.ready&&S.view==='accounts'&&$('#login').hidden)draw()});
 api.on('flush',()=>save(1));
+api.on('unsaved',l=>{const was=SV.un.length;SV.un=l;if(!S.ready)return;alarmUp();if(was&&!l.length)toast('已经存上了')});
 api.on('update',d=>{Object.assign(UP,d);if(!$('#up').hidden)$('#up').innerHTML=`<div class="box">${upBox()}</div>`;if(S.ready){$('#nav .foot')?.remove();$('#nav').insertAdjacentHTML('beforeend',upNav())}});
 api.on('login',d=>{if(d.hop){closeLogin();S.on[d.k]=true;toast(P[d.k].n+'不认软件里的窗口，发布时会打开专用 Edge 窗口，在那里登录');return}if(!d.ok){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>扫码后${P[d.k].n}没留住登录，先别再扫，免得账号被限制。把出错信息发给开发者。</p><button class="sec" data-a="diaglogin">复制出错信息</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>先停一下，别再扫码</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}closeLogin();toast(P[d.k].n+'登录好了')});
-api.load().then(d=>{S.acc=d.accounts;S.hist=d.history;S.fails=d.fails;S.ver=d.version;Object.assign(UP,d.update);S.drafts=d.drafts;const p=d.prefs||{};S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);
+api.load().then(d=>{S.acc=d.accounts;S.hist=d.history;S.fails=d.fails;S.ver=d.version;Object.assign(UP,d.update);SV.un=d.unsaved;SV.br=d.broken;S.drafts=d.drafts;const p=d.prefs||{};S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);
  if(d.draft)put(d.draft);const o=p.on?p:d.draft?.on?d.draft:null;if(o){S.on=o.on;S.accOn=o.accOn||{}}else d.accounts.forEach(a=>{if(!a.ext)S.on[a.k]=true});S.ready=1;S.view='write';draw(1)});
 }
