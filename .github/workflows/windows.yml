@@ -1,0 +1,98 @@
+name: Windows 安装包
+
+# 推代码：只打包，在真 Windows 上装一次、从上一个公开版更新一次，不发布。
+# 在 GitHub 上点了发布（链接里带「预发布」）：打包、检查、传文件，都好了才改成正式的最新版。
+# 所以文件没到齐以前，已经装了一稿的人看不到新版，也不会更新失败。
+on:
+  push:
+    branches: [main, "ci-**"]
+    paths-ignore: ["**.md"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 版本号、标签、发布说明三样对不上就停在这里，不发布
+      - name: 核对版本
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_EVENT_NAME -eq 'release') {
+            if ($env:GITHUB_REF_NAME -ne "v$v") { throw "标签 $env:GITHUB_REF_NAME 和 package.json 的 $v 对不上" }
+            if (-not (Test-Path "docs/releases/$v.md")) { throw "没有 docs/releases/$v.md" }
+          }
+          Write-Output "版本 $v"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node scripts/dist.js
+      - name: 挑出要发布的两个文件
+        run: node scripts/ci-files.mjs dist out
+      - name: 装上一个公开版，在软件里点更新，再看资料还在不在
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-win.mjs out shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yigao-windows
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screenshots
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+    # 只有仓库主人自己点的发布才往下走
+    if: github.event_name == 'release' && github.actor == github.repository_owner
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: yigao-windows
+          path: out
+      - name: 传文件，核对好再改成最新版
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"; exe="Yigao-$v-Windows.exe"
+          node scripts/ci-files.mjs out
+          gh release upload "$TAG" "out/$exe" --clobber
+          gh release upload "$TAG" out/latest.yml --clobber
+          mkdir back; gh release download "$TAG" --dir back --pattern "$exe" --pattern latest.yml
+          cmp "out/$exe" "back/$exe"; cmp out/latest.yml back/latest.yml
+          gh release edit "$TAG" --title "一稿 $v 测试版" --notes-file "docs/releases/$v.md" --prerelease=false --latest
+          # 像普通人那样不登录再下载一次
+          url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
+          for i in 1 2 3 4 5 6; do curl -fsSL -o pub.yml "$url/latest.yml" && cmp -s pub.yml out/latest.yml && break; sleep 10; done
+          cmp pub.yml out/latest.yml
+          curl -fsSL -o pub.exe "$url/$exe"; cmp pub.exe "out/$exe"
+          (cd out; sha256sum "$exe" latest.yml) | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=已公开::$TAG，两个文件核对一致"
