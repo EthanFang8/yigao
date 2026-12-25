@@ -1,7 +1,7 @@
 {
   "name": "yigao",
   "productName": "Yigao",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "一稿：一个作品填一次，发到各个平台，由你自己点发布",
   "license": "GPL-2.0-only",
