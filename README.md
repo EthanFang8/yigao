@@ -70,6 +70,8 @@ npm start
 npm run dist
 ```
 
+出新版：改好 `package.json` 的版本号，写好 `docs/releases/版本号.md`，推到 main，再在 GitHub 上用 `v版本号` 发布一次（勾预发布）。GitHub 会自己打包，在 Windows 上试装和更新，传好文件后改成最新版。
+
 测试只用本机的模拟网页，不碰真实平台，跑法写在 `test/` 各文件的开头。
 
 ## 许可证
