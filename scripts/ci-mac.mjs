@@ -56,7 +56,7 @@ async function filling(kind) {
   const { srv, posted } = require('../test/mock'); posted.length = 0; if (!srv.listening) await new Promise(r => srv.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + srv.address().port, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yg-'));
   const src = path.join(dir, '我的 素材'); fs.cpSync(media, src, { recursive: true }); // 路径里有中文和空格也要能放进去
   const files = kind === 'video' ? [src + '/v.mp4'] : [1, 2, 3].map(i => `${src}/${i}.png`), names = files.map(f => path.basename(f));
-  const p = spawn(require('electron'), ['--inspect=9240', '--remote-debugging-port=9334', '--no-proxy-server', process.cwd()], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, YIGAO_TEST: path.resolve('test/patch.js'), YIGAO_ORIGIN: origin, YIGAO_DATA: dir } });
+  const p = spawn(require('electron'), ['--inspect=9240', '--remote-debugging-port=9334', '--no-proxy-server', process.cwd()], { stdio: 'ignore', env: { ...process.env, YIGAO_TEST: path.resolve('test/patch.js'), YIGAO_ORIGIN: origin, YIGAO_DATA: dir } });
   try {
     const ui = await cdp(9334, isUi, '软件界面'), main = await cdp(9240, () => true, '主程序'), M = e => main.js(`(async()=>{const T=global.__t,{dialog,shell}=process.mainModule.require('electron');${e}})()`); await until(() => ui.js(`!!document.querySelector('h1')`), '第一页'); await sleep(800);
     await M(`dialog.showOpenDialog=async()=>({filePaths:${JSON.stringify(files)}});global.__o=[];shell.openExternal=async u=>{global.__o.push(u)}`);
@@ -73,8 +73,13 @@ async function filling(kind) {
     await until(async () => Object.values(await st()).every(s => s.startsWith('ready')), '全部填好', 90000).catch(async e => { throw new Error(e.message + JSON.stringify(await st())); }); const s = await st(); console.log(kind, s); assert(!/手动/.test(s.sph), '视频号应该在 Edge 窗口里填好'); assert.equal(posted.length, 0, '没点发布就发出去了'); look(`m-${kind}-4-都填好`);
     if (kind === 'image') await dragging(ui, M, click, names);
     // 像人一样自己点发布，看交上去的是不是写的那些
-    for (const k of ['dy', 'ks', 'sph', 'tt']) await inPage(k, `const b=[...document.querySelectorAll('button')].concat([f(document,'button')]).find(b=>b&&/^(发布|发表)$/.test(b.textContent.trim()));b.click()`).catch(e => { throw new Error(k + e.message); });
-    await until(() => posted.length === 4, '四个平台都交上去'); console.log(JSON.stringify(posted)); for (const x of posted) assert.deepEqual(x.files, names, x.k);
+    // 软件只认真的点击，所以要用鼠标事件，不能用脚本去点
+    for (const k of ['dy', 'ks', 'sph', 'tt']) {
+      const [x, y] = await inPage(k, `const b=[...document.querySelectorAll('button')].concat([f(document,'button')]).find(b=>b&&/^(发布|发表)$/.test(b.textContent.trim())),r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]`);
+      await M(`const j=T.jobs.find(j=>j.k==='${k}');if(j.tab){for(const type of ['mousePressed','mouseReleased'])await j.tab.cmd('Input.dispatchMouseEvent',{type,x:${x},y:${y},button:'left',clickCount:1});return}const w=j.view.webContents,z=w.getZoomFactor();for(const type of ['mouseDown','mouseUp'])w.sendInputEvent({type,x:Math.round(${x}*z),y:Math.round(${y}*z),button:'left',clickCount:1})`);
+      await until(() => posted.some(p => p.k === k), k + ' 交上去', 15000);
+    }
+    assert.equal(posted.length, 4); console.log(JSON.stringify(posted)); for (const x of posted) assert.deepEqual(x.files, names, x.k);
     const dy = posted.find(x => x.k === 'dy'), sph = posted.find(x => x.k === 'sph'); assert.equal(dy.t, '傍晚六点，上山等一场日落'); assert(!dy.b.includes('旧草稿'), '旧内容没清掉：' + dy.b); for (const x of [dy, sph]) assert(x.b.includes('第二行 <b>不是标签</b>'), x.k + x.b);
     await until(async () => { const s = await st(); return ['dy', 'ks', 'sph', 'tt'].every(k => s[k] === 'done'); }, '认出已提交', 30000); say(kind === 'video' ? '视频' : '图文', '抖音、快手、头条在软件里填好，视频号在真的 Edge 窗口里填好；都停在发布前，点了才算交');
     // Mac 上关掉最后一个窗口，Edge 自己还开着，再发一次要能打开
