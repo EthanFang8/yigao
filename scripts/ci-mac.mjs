@@ -16,7 +16,7 @@ fs.mkdirSync(shots, { recursive: true });
 async function cdp(port, pick, what) {
   const t = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(pick), what), ws = new WebSocket(t.webSocketDebuggerUrl), wait = new Map(); let n = 0; await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   ws.onmessage = m => { const d = JSON.parse(m.data); wait.get(d.id)?.(d); wait.delete(d.id); };
-  const send = (method, params = {}) => new Promise((r, j) => { const id = ++n; setTimeout(() => j(new Error(method + ' 没有回应')), 40000).unref(); wait.set(id, d => d.error ? j(new Error(d.error.message)) : r(d.result)); ws.send(JSON.stringify({ id, method, params })); });
+  const send = (method, params = {}) => new Promise((r, j) => { const id = ++n; setTimeout(() => j(new Error(method + ' 没有回应')), 150000).unref(); wait.set(id, d => d.error ? j(new Error(d.error.message)) : r(d.result)); ws.send(JSON.stringify({ id, method, params })); });
   const js = async (e, more) => { const r = await send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true, ...more }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   return { js, send, shot: async x => fs.writeFileSync(path.join(shots, x + '.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')) };
 }
@@ -76,7 +76,8 @@ async function filling(kind) {
     if (await ui.js(`document.querySelector('.sw[data-k=sph]').getAttribute('aria-checked')`) !== 'true') await click('.sw[data-k=sph]'); await sleep(400); await click('.go[data-go=tune]'); await sleep(600); await ui.shot(`m-${kind}-1-微调`); await click('[data-a=start]');
     await until(async () => (await st()).ks === 'verify', '快手停在验证'); await M(`T.jobs.find(j=>j.k==='ks').view.webContents.executeJavaScript("document.querySelector('#cap').click()")`);
     await until(async () => /^login/.test((await st()).sph || ''), 'Edge 窗口等扫码').catch(async e => { look(`m-${kind}-卡住`); throw new Error(e.message + JSON.stringify(await st()) + await M(`const o=[];for(const j of T.jobs){const w=j.view?.webContents;if(w)o.push([j.k,j.now,w.getURL(),w.isLoading(),w.isCrashed(),await Promise.race([w.executeJavaScript("document.readyState+' '+document.visibilityState+' '+!!document.querySelector('#captcha_container')"),new Promise(r=>setTimeout(r,3000,'网页没有回应'))])].join())}return ' '+o.join('；')`)); }); await sleep(1500); look(`m-${kind}-2-Edge扫码`); const f1 = front(); await click('.jobs button:nth-child(3)'); await sleep(400); await click('[data-a=front]'); await sleep(1500); look(`m-${kind}-3-点了显示窗口`); say('Edge 窗口', `弹出时最前面是 ${f1}，点「显示窗口」后是 ${front()}`);
-    await inPage('sph', `f(document,'#ok').click()`);
+    // 这一步要写登录记录，Edge 会去开钥匙串。刚装好、没用过的 Edge 在慢的机器上会卡一阵
+    const t1 = Date.now(); await inPage('sph', `f(document,'#ok').click()`); console.log(`Edge 里点登录用了 ${((Date.now() - t1) / 1000).toFixed(1)} 秒；钥匙串提示：${all('pgrep', '-l', 'SecurityAgent') || '没有'}`);
     await until(async () => Object.values(await st()).every(s => s.startsWith('ready')), '全部填好', 90000).catch(async e => { throw new Error(e.message + JSON.stringify(await st())); }); const s = await st(); console.log(kind, s); assert(!/手动/.test(s.sph), '视频号应该在 Edge 窗口里填好'); assert.equal(posted.length, 0, '没点发布就发出去了'); look(`m-${kind}-4-都填好`);
     if (kind === 'image') await dragging(ui, M, click, names);
     // 像人一样自己点发布，看交上去的是不是写的那些
