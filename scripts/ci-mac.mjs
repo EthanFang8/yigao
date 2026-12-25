@@ -6,8 +6,8 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 if (!process.env.GITHUB_ACTIONS || process.platform !== 'darwin') { console.error('只在 GitHub 的 Mac 机器上跑'); process.exit(1); }
 const require = createRequire(import.meta.url), [out, shots, media] = process.argv.slice(2).map(p => path.resolve(p)), v = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const sleep = ms => new Promise(r => setTimeout(r, ms)), until = async (f, what, ms = 60000) => { const e = Date.now() + ms; let last; for (;;) { const r = await Promise.resolve().then(f).catch(x => { last = x; return null; }); if (r) return r; if (Date.now() > e) throw new Error('等不到：' + what + (last ? '（' + last.message + '）' : '')); await sleep(400); } };
-const sh = (c, ...a) => execFileSync(c, a, { encoding: 'utf8' }).trim(), all = (c, ...a) => { const r = spawnSync(c, a, { encoding: 'utf8' }); return `${r.stdout || ''}${r.stderr || ''}`.trim(); };
-const box = `${sh('sw_vers', '-productVersion')} ${process.arch}`, say = (t, m) => console.log(`::notice title=Mac ${box} ${t}::${String(m).replace(/\n/g, '；')}`), look = n => spawnSync('screencapture', ['-x', path.join(shots, n + '.png')]);
+const sh = (c, ...a) => execFileSync(c, a, { encoding: 'utf8', timeout: 120000 }).trim(), all = (c, ...a) => { const r = spawnSync(c, a, { encoding: 'utf8', timeout: 20000 }); return `${r.stdout || ''}${r.stderr || ''}${r.error ? '（' + r.error.code + '）' : ''}`.trim(); };
+const box = `${sh('sw_vers', '-productVersion')} ${process.arch}`, say = (t, m) => console.log(`::notice title=Mac ${box} ${t}::${String(m).replace(/\n/g, '；')}`), look = n => { console.log('看一眼', n, Math.round(performance.now() / 1000) + 's'); const r = spawnSync('screencapture', ['-x', path.join(shots, n + '.png')], { timeout: 15000 }); if (r.error) console.log('截图没成', r.error.code); };
 const app = '/Applications/一稿.app', data = path.join(os.homedir(), 'Library', 'Application Support', 'Yigao'), J = n => JSON.parse(fs.readFileSync(path.join(data, n + '.json'), 'utf8'));
 const pid = () => all('pgrep', '-f', app + '/Contents/MacOS/').split('\n')[0], front = () => (/"LSDisplayName"="(.*)"/.exec(all('lsappinfo', 'info', '-only', 'name', all('lsappinfo', 'front'))) || [])[1] || '不知道';
 const keys = (k, mod = 'command down') => all('osascript', '-e', `tell application "System Events" to keystroke "${k}" using {${mod}}`);
@@ -16,7 +16,7 @@ fs.mkdirSync(shots, { recursive: true });
 async function cdp(port, pick, what) {
   const t = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(pick), what), ws = new WebSocket(t.webSocketDebuggerUrl), wait = new Map(); let n = 0; await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   ws.onmessage = m => { const d = JSON.parse(m.data); wait.get(d.id)?.(d); wait.delete(d.id); };
-  const send = (method, params = {}) => new Promise((r, j) => { const id = ++n; wait.set(id, d => d.error ? j(new Error(d.error.message)) : r(d.result)); ws.send(JSON.stringify({ id, method, params })); });
+  const send = (method, params = {}) => new Promise((r, j) => { const id = ++n; setTimeout(() => j(new Error(method + ' 没有回应')), 40000).unref(); wait.set(id, d => d.error ? j(new Error(d.error.message)) : r(d.result)); ws.send(JSON.stringify({ id, method, params })); });
   const js = async (e, more) => { const r = await send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true, ...more }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   return { js, send, shot: async x => fs.writeFileSync(path.join(shots, x + '.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')) };
 }
@@ -54,7 +54,8 @@ async function installed() {
 
 async function filling(kind) {
   const { srv, posted } = require('../test/mock'); posted.length = 0; if (!srv.listening) await new Promise(r => srv.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + srv.address().port, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yg-'));
-  const files = kind === 'video' ? [media + '/v.mp4'] : [1, 2, 3].map(i => `${media}/${i}.png`), names = files.map(f => path.basename(f));
+  const src = path.join(dir, '我的 素材'); fs.cpSync(media, src, { recursive: true }); // 路径里有中文和空格也要能放进去
+  const files = kind === 'video' ? [src + '/v.mp4'] : [1, 2, 3].map(i => `${src}/${i}.png`), names = files.map(f => path.basename(f));
   const p = spawn(require('electron'), ['--inspect=9240', '--remote-debugging-port=9334', '--no-proxy-server', process.cwd()], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, YIGAO_TEST: path.resolve('test/patch.js'), YIGAO_ORIGIN: origin, YIGAO_DATA: dir } });
   try {
     const ui = await cdp(9334, isUi, '软件界面'), main = await cdp(9240, () => true, '主程序'), M = e => main.js(`(async()=>{const T=global.__t,{dialog,shell}=process.mainModule.require('electron');${e}})()`); await until(() => ui.js(`!!document.querySelector('h1')`), '第一页'); await sleep(800);
@@ -96,4 +97,6 @@ async function blocked() {
 
 all('defaults', 'write', '-g', 'AppleLanguages', '-array', 'zh-Hans-CN', 'en-US'); let bad = 0;
 for (const [n, f] of [['装和打开', installed], ['填图文', () => filling('image')], ['填视频', () => filling('video')], ['系统拦截', blocked]]) { console.log(`::group::${n}`); try { await f(); } catch (e) { bad = 1; look('x-' + n); console.log(e.stack); console.log('::endgroup::'); console.log(`::error title=Mac ${box} ${n}::${e.message.replace(/\n/g, '；')}`); all('pkill', '-9', '-f', app + '/Contents/'); await sleep(1500); continue; } console.log('::endgroup::'); }
-process.exit(bad);
+// 截图缩小后写进日志，看日志就能看到界面
+console.log('::group::截图'); for (const f of fs.readdirSync(shots).sort()) { const j = path.join(os.tmpdir(), 's.jpg'); if (spawnSync('sips', ['-Z', '1200', '-s', 'format', 'jpeg', '-s', 'formatOptions', '55', path.join(shots, f), '--out', j], { timeout: 20000 }).status) continue; for (const l of fs.readFileSync(j).toString('base64').match(/.{1,4000}/g)) console.log(`IMG:${f.replace(/\.png$/, '')}:${l}`); } console.log('::endgroup::');
+await new Promise(r => process.stdout.write('', r)); process.exit(bad);
