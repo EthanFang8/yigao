@@ -27,8 +27,6 @@ const text=k=>[noTitle(k)?T(k):'',B(k)].filter(Boolean).join('\n');
 const full=k=>[text(k),G(k).map(t=>'#'+t).join(' ')].filter(Boolean).join('\n');
 const len=s=>[...s].length,wt=s=>[...s].reduce((a,c)=>a+(c.codePointAt()<0x1100?1:2),0);
 const lim=k=>noTitle(k)?0:S.kind==='image'?P[k].tl||P[k].tl2:P[k].tl||P[k].tlv;
-// 视频号的视频只有短标题：不能带标点，最多 16 个字
-const tidy=t=>[...t.replace(/[，。、,;:!?！？；：'"“”‘’()（）[\]{}<>《》\/]/g,' ').replace(/ +/g,' ').trim()].slice(0,16).join('');
 /* ---------- 每个平台用哪些素材、裁成什么样 ----------
    pm[k]：o 顺序，x 不用的，v 用哪个视频，r 比例，p 每张图露出来的位置 */
 const pm=k=>S.pm[k]??={},ok=()=>S.media.filter(o=>!o.gone);
@@ -64,6 +62,7 @@ function issues(k){const p=P[k],r=[];
  if(noTitle(k)&&!full(k).trim())r.push(['bad','还没写文字']);
  if(lim(k)&&len(T(k))>lim(k))r.push(['bad',`标题超了 ${len(T(k))-lim(k)} 个字，最多 ${lim(k)} 个`]);
  if(p.w&&wt(full(k))>p.w)r.push(['bad',`太长了，普通账号大约 140 个汉字，现在约 ${Math.ceil(wt(full(k))/2)} 个`,'cut']);
+ if(k==='sph'&&S.kind==='video'&&T(k).trim()){const s=shortTitle(T(k)),n=len(s);if(n<6)r.push(['warn',`视频号的短标题至少 6 个字，${n?`现在是「${E(s)}」`:'现在没有能用的字'}，会先空着`]);else if(s!==T(k).trim())r.push(['warn',`视频号的短标题会填成「${E(s)}」。最多 16 个字，不支持的标点换成空格`])}
  if(p.tg&&(S.over[k]?.tags??S.tags).length>p.tg)r.push(['warn',`只能带 ${p.tg} 个话题，会用前 ${p.tg} 个`]);
  if(p.max&&S.kind==='image'&&chosen(k).length>p.max)r.push(['warn',`最多 ${p.max} 张图，会用前 ${p.max} 张`]);
  if(k==='bili'&&!allSafe(k)){const x=X(k);if(!x.zone)r.push(['bad','还没选分区']);if(!x.from)r.push(['bad','还没选自制还是转载']);if(x.from==='转载'&&!x.src?.trim())r.push(['bad','转载要写清楚来源'])}
@@ -240,7 +239,8 @@ const A={
  async start(){const live=S.jobs.filter(j=>!['done','skip'].includes(j.s));if(live.length&&!A.sure){A.sure=1;setTimeout(()=>A.sure=0,5000);return toast('上一个作品还有没发完的，再点一次就换成这个')}A.sure=0;
   if(A.busy)return;A.busy=1;const btn=$('#next');btn.disabled=true;btn.textContent='正在准备';let bad0=0;const memo={},cut=async(o,k)=>{try{return await crop(o,k,memo)}catch{bad0++;return o}};
   try{save(1);const run={rid:uid(),thumb:S.media[0].tn||''};thumb(ok()[0]).then(t=>run.thumb=t);const w={},t=[];
-  for(const k of sel()){const list=S.kind==='video'?mediaOf(k):await Promise.all(mediaOf(k).map(o=>cut(o,k))),cv=S.kind==='video'&&COVER[k]&&S.cover&&!S.cover.gone?await cut(S.cover,k):null,ex={...S.exs[k]};if(!hasWhen(k))delete ex.when;if(!hasSay(k))delete ex.state;if(ex.zone==='我到页面里自己选')ex.zone='';
+  for(const k of sel()){const list=[];if(S.kind==='video')list.push(...mediaOf(k));else for(const o of mediaOf(k))list.push(await cut(o,k)); // 一张一张裁，免得一次占太多内存
+   const cv=S.kind==='video'&&COVER[k]&&S.cover&&!S.cover.gone?await cut(S.cover,k):null,ex={...S.exs[k]};if(!hasWhen(k))delete ex.when;if(!hasSay(k))delete ex.state;if(ex.zone==='我到页面里自己选')ex.zone='';
    for(const a of pickd(k)){const id=uid();w[id]={list,title:T(k).trim(),full:full(k),when:ex.when};t.push({id,k,acc:a.id,w:{kind:S.kind,title:T(k).trim(),body:B(k).trim(),text:text(k).trim(),tags:G(k),media:list.map(o=>o.id),cover:cv?.id||'',ex}})}}
   // 上一个没点收工：先记好、收掉它的草稿，再换成这个
   const prev=S.sent;if(anyDone()){S.hist=await api.log(entry());if(prev.id!==S.id)await clearSent(prev)}
@@ -255,7 +255,7 @@ const A={
  async faildiag(d){toast(await api.failDiag(d.id)?'已复制，里面没有账号和登录内容，可以发给开发者':'没有可复制的信息')},
  async diaglogin(){toast(await api.diag('login')?'已复制，里面没有账号和登录内容，可以发给开发者':'没有可复制的信息')},
  async diag(){toast(await api.diag(J().id)?'已复制，里面没有账号和作品内容，可以发给开发者':'没有可复制的信息')},
- copy(d){const j=J(),w=W(j);did.add(j.id+d.w);api.copy(d.w==='t'?(short(j)?tidy(w.title):w.title):w.full);draw();toast(d.w==='t'?'标题已复制':'正文和话题已复制')},
+ copy(d){const j=J(),w=W(j);did.add(j.id+d.w);api.copy(d.w==='t'?(short(j)?shortTitle(w.title):w.title):w.full);draw();toast(d.w==='t'?'标题已复制':'正文和话题已复制')},
  async finish(){if(!S.jobs.length)return;const left=S.jobs.filter(j=>!['done','skip'].includes(j.s)).length;if(left&&!A.f){A.f=1;setTimeout(()=>A.f=0,5000);return toast(`还有 ${left} 个没发，再点一次就收工`)}A.f=0;
   const any=anyDone(),sent=S.sent,x=entry();S.jobs=[];S.job=null;S.hist=await api.finish(x);S.jobs=[];const kept=any&&!await clearSent(sent);
   S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发');else if(kept)toast('发布时你又改过，改的那份还在草稿箱')},
@@ -270,7 +270,7 @@ const A={
  undo(){$('#toast').hidden=true;undo?.()}};
 function closeLogin(){$('#login').hidden=true;$('#login').innerHTML='';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)return go(b.dataset.go);const a=b.dataset.a;if(a)A[a]?.(b.dataset,b)});
-document.addEventListener('input',e=>{const i=e.target.id,v=e.target.value;if(i==='title'){S.title=v;$('#ct').innerHTML=cnt(len(v));save()}if(i==='body'){S.body=v;$('#cb').innerHTML=cnt(len(v));save()}if($('#sent'))$('#sent').outerHTML=sentNote();if(i==='otitle'){O().title=v;lite(S.cur)}if(i==='obody'){O().body=v;lite(S.cur)}if(i.startsWith('x-')){const n=i.slice(2),was=X(S.cur).when;X(S.cur)[n]=v;lite(S.cur);if(n==='when'&&!was!==!v)draw()}});
+document.addEventListener('input',e=>{const i=e.target.id,v=e.target.value;if(i==='title'){S.title=v;$('#ct').innerHTML=cnt(len(v));save()}if(i==='body'){S.body=v;$('#cb').innerHTML=cnt(len(v));save()}if($('#sent'))$('#sent').outerHTML=sentNote();if(i==='otitle'){O().title=v;lite(S.cur)}if(i==='obody'){O().body=v;lite(S.cur)}if(i.startsWith('x-')){const n=i.slice(2),was=X(S.cur).when;X(S.cur)[n]=v;if(e.target.closest('.more'))S.moreOpen=true;lite(S.cur);if(n==='when'&&!was!==!v)draw()}});
 const keepSets=()=>api.savePrefs({sets:S.sets});
 document.addEventListener('change',e=>{const t=e.target,v=t.value.trim();if(t.dataset.draft){const d=S.drafts.find(x=>x.id===t.dataset.draft);if(!d)return;d.name=v===(d.title||'')?'':v;if(d.id===S.id){S.name=d.name;last=JSON.stringify([work(),S.name])}api.saveDraft(d);draw()}
  else if(t.closest('.set')){const x=S.sets.find(x=>x.id===t.closest('.set').dataset.id);if(!x)return;if(t.className==='sn'){if(v)x.name=v}else{const l=v.split(/[#\s,，]+/).filter(Boolean);if(l.length)x.tags=l}keepSets()}

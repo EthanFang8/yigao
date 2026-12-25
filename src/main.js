@@ -2,7 +2,7 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, dialog, protocol, session, clipboard, nativeImage, shell, Menu } = require('electron');
 const path = require('path'), fs = require('fs'), crypto = require('crypto'), { pathToFileURL } = require('url'), { Readable } = require('stream');
 const P = require('./platforms');
-const { Driver, Stop, Relogin, sleep } = require('./driver');
+const { Driver, Stop, Relogin, Hung, limit, LIMIT, sleep } = require('./driver');
 const { Edge, find: findEdge } = require('./edge');
 const TEST = !app.isPackaged && process.env.YIGAO_TEST ? require(process.env.YIGAO_TEST) : null;
 if (TEST) TEST.patch(P);
@@ -122,7 +122,7 @@ async function loginDiag(a, l, why) {
   const cs = await cookiesOf(a).catch(() => []);
   return JSON.stringify({ 平台: P[a.k].name, 问题: why, 时间: new Date().toLocaleString('zh-CN', { hour12: false }), 版本: app.getVersion(), 走过的页面: l, ...(a.ext ? { 窗口: '专用 Edge' } : { sessionid个数: cs.filter(c => c.name === 'sessionid').length, 登录记录: cs.map(c => `${c.name} | ${c.domain} ${c.hostOnly ? '只限本站' : '整个域'} | ${c.value ? '有' : '空'} | ${c.session ? '关软件就失效' : c.expirationDate * 1000 < Date.now() ? '已过期' : '长期'}`) }) }, null, 1);
 }
-const T = TEST ? 150 : 1000;
+const T = TEST ? 150 : 1000, MAX = TEST?.limit || LIMIT; // MAX：打开网页、等页面回答，最多等多久
 /* 视频号：直接问平台登录还有没有效。在它自己的页面里问，带的就是这个窗口真实的登录。
    ok 有效；bad 平台明确说无效；unknown 没问到（断网、没见过的错误码），不能当成过期。 */
 async function probe(a, wc, log = []) {
@@ -154,7 +154,7 @@ const proven = async a => !P[a.k].edgeAlso || !!a.ext || P[a.k].loggedIn(await c
 async function waitLogin(a, wc, stop, forced = () => false, log = []) {
   const p = P[a.k]; let ok = 0, phase = 0, out = 0, idle = 0, again = 0, asked = p.auth ? await sid(a) : ''; // 1 到过登录页，2 之后进过后台，3 又被退回登录页
   const see = () => { const u = wc.getURL(); if (p.loginUrl.test(u)) phase = phase >= 2 ? 3 : 1; else if (phase && p.inside?.test(u)) phase = 2; };
-  const home = async () => { again++; ok = out = idle = 0; phase = 1; await wc.loadURL(P[a.k].home).catch(() => {}); };
+  const home = async () => { again++; ok = out = idle = 0; phase = 1; await limit(wc.loadURL(P[a.k].home), MAX).catch(() => {}); };
   see(); wc.on('did-navigate', see); wc.on('did-navigate-in-page', see);
   try {
     for (;;) {
@@ -191,8 +191,11 @@ const wipe = a => session.fromPartition(part(a)).clearStorageData({ storages: ['
 function byHand(j, why = '') { j.d?.close(); j.d = null; j.tab = null; j.manual = true; j.out = false; if (j.s === 'skip') return; set(j, 'ready', why); }
 const diagOf = async (j, o) => JSON.stringify({ 平台: P[j.k].name, 类型: j.w.kind, ...o, 版本: app.getVersion(), 走过的页面: j.trail.slice(-12), ...(await j.d?.look()) }, null, 1);
 async function runJob(j, again) {
-  const p = P[j.k], my = runId, mine = ++j.run, gone = () => my !== runId || mine !== j.run || (j.tab ? j.tab.isDestroyed() : !alive(j.view)), stop = () => gone() || j.s === 'skip' || j.out;
-  j.d?.close(); drop(j.view); j.d = null; j.out = false; j.force = false; if (!again) j.scanned = false; j.tab = null; j.manual = false; j.diag = '';
+  const p = P[j.k], my = runId, mine = ++j.run, gone = () => my !== runId || mine !== j.run || (j.tab ? j.tab.isDestroyed() : !alive(j.view)), stop = () => gone() || ['skip', 'done'].includes(j.s) || j.out;
+  j.d?.close(); drop(j.view); j.d = null; j.out = false; j.force = false; if (!again) j.scanned = false; j.tab = null; j.manual = false; j.diag = ''; j.hung = false;
+  // 少一张也不发：悄悄跳过的话，发出去的就不是用户排好的那几张
+  const all = j.w.media.map(id => media.get(id)); j.w.files = all.filter(f => f && fs.existsSync(f)); const lost = all.length - j.w.files.length;
+  if (lost || !all.length) return set(j, 'fail', j.w.files.length ? `有 ${lost} 张图片找不到了，放回原来的位置` : '原来的图片或视频找不到了');
   const ext = isExt(j.k), edge = () => edges[j.k];
   j.safe = safe(j.a); if (ext && (j.safe || !edgeOk(j.k))) return byHand(j);
   set(j, 'fill'); let wc;
@@ -200,10 +203,16 @@ async function runJob(j, again) {
     j.view = null; edges[j.k] ||= new Edge(edgeExe(), edgeDir(j.k));
     try { wc = await edge().open(); } catch { edge().close(); if (my === runId && mine === j.run) byHand(j, '专用的 Edge 窗口没打开。'); return; }
     if (my !== runId || mine !== j.run || j.s === 'skip') return; j.tab = wc; pushJobs();
-    wc.once('destroyed', () => { if (my === runId && mine === j.run && j.tab === wc && !['done', 'skip', 'loop'].includes(j.s)) { j.d?.close(); set(j, 'fail', `${p.name}的窗口关掉了，已经发好就点「我发好了」`); } });
-  } else { const v = j.view = makeView(j.a); wc = v.webContents; if (j.show) active = v; place(); }
+    wc.once('destroyed', () => { if (my === runId && mine === j.run && j.tab === wc && !j.hung && !['done', 'skip', 'loop'].includes(j.s)) { j.d?.close(); set(j, 'fail', `${p.name}的窗口关掉了，已经发好就点「我发好了」`); } });
+  } else { const v = j.view = makeView(j.a); wc = v.webContents; if (j.show) active = v; place();
+    wc.on('render-process-gone', () => { if (gone() || ['done', 'skip'].includes(j.s)) return; j.d?.close(); set(j, 'fail', `${p.name}的页面自己崩掉了`); }); }
   j.trail = trail(wc);
-  const url = () => pageOf(j.a, j.w), load = async () => { try { await wc.loadURL(url()); return true; } catch (e) { return e.code === 'ERR_ABORTED' || !/^ERR_/.test(e.code || ''); } };
+  const url = () => pageOf(j.a, j.w), load = async () => {
+    let went = false; const on = () => { went = true; }; wc.on('did-navigate', on);
+    try { await limit(wc.loadURL(url()), MAX); return true; }
+    catch (e) { if (e instanceof Hung) { j.hung = !went; return went; } return e.code === 'ERR_ABORTED' || !/^ERR_/.test(e.code || ''); } // 页面出来了，只是有小东西一直没载完，照样往下填
+    finally { if (!wc.isDestroyed()) wc.off('did-navigate', on); }
+  };
   // 登录留不住就停下，不反复让用户扫码
   const loop = async why => { const d = await loginDiag(j.a, j.trail, why); if (gone()) return; j.diag = d; saveFail(failKey(j.a), d); if (ext) { modes.off[j.k] = app.getVersion(); saveModes(); await pushAccounts(); edge().close(); return byHand(j, `${p.name}把专用窗口也退回了登录页，不用再扫码了。`); }
     // 软件里的窗口留不住登录：直接换成专用 Edge 窗口，在那边扫最后一次
@@ -213,7 +222,7 @@ async function runJob(j, again) {
   let must = false, fixed = false; // 填到一半被退回登录页，页面就停在那里等扫码
   try {
     for (;;) {
-      if (!must && !await load()) { if (!gone()) set(j, 'fail', `${p.name}的页面没打开，检查一下网络`); return; }
+      if (!must && !await load()) { if (gone()) return; set(j, 'fail', j.hung ? `${p.name}的页面等了很久还没打开，看看网络` : `${p.name}的页面没打开，检查一下网络`); if (j.hung && ext) edge().close(); return; } // 卡死的专用窗口关掉，再试时开新的
       const need = must || await needLogin(j.a, wc, stop); must = false; if (stop()) return;
       if (need) {
         // 先问平台：登录其实有效，就再开一次，不让用户白扫
@@ -231,7 +240,7 @@ async function runJob(j, again) {
       }
       signedIn(j.a, wc); pushAccounts();
       if (p.hand || j.safe) { set(j, 'ready'); wc.on('did-navigate', nav); wc.on('did-navigate-in-page', nav); return; }
-      const d = j.d = new Driver(wc, { buttons: p.button, isLogin: () => p.loginUrl.test(wc.getURL()), onStep: n => { j.now = n; if (j.s === 'fill') pushJobs(); }, onState: s => s === 'clicked' ? submitted(j) : set(j, s) });
+      const d = j.d = new Driver(wc, { ms: MAX, buttons: p.button, isLogin: () => p.loginUrl.test(wc.getURL()), onStep: n => { j.now = n; if (j.s === 'fill') pushJobs(); }, onState: s => s === 'clicked' ? submitted(j) : set(j, s) });
       await d.open();
       let note; try { note = await p.fill(d, j.w); } catch (e) { if (!(e instanceof Relogin) || gone()) throw e; d.close(); j.d = null; must = true; continue; }
       if (gone()) return;
@@ -243,26 +252,29 @@ async function runJob(j, again) {
     }
   } catch (e) {
     if (gone() || e instanceof Stop) return;
-    j.diag = await diagOf(j, { 步骤: e.message, 原因: e.cause?.message });
-    if (gone()) return; set(j, 'fail', e.message);
-    j.d?.watch(); wc.on('did-navigate', () => checkDone(j)); wc.on('did-navigate-in-page', () => checkDone(j));
+    const hung = j.hung = e instanceof Hung; // 卡死的页面问不出东西，别再等一轮
+    j.diag = hung ? JSON.stringify({ 平台: p.name, 类型: j.w.kind, 步骤: j.d?.stepName, 原因: e.message, 版本: app.getVersion(), 走过的页面: j.trail.slice(-12) }, null, 1) : await diagOf(j, { 步骤: e.message, 原因: e.cause?.message });
+    if (gone()) return; set(j, 'fail', hung ? `${p.name}的页面太久没有反应` : e.message);
+    if (hung && ext) return edge().close();
+    if (!hung) j.d?.watch(); wc.on('did-navigate', () => checkDone(j)); wc.on('did-navigate-in-page', () => checkDone(j));
   }
 }
 function checkDone(j) { if (j.clicked && Date.now() - j.clicked < 180000 && P[j.k].doneUrl?.test(j.tab ? j.tab.getURL() : alive(j.view) ? j.view.webContents.getURL() : '')) { set(j, 'done'); setTimeout(() => { if (j.s === 'done') { j.d?.close(); drop(j.view); } }, 8000); } }
 async function submitted(j) {
   if (['done', 'skip'].includes(j.s)) return;
   j.clicked = Date.now(); const my = runId;
-  for (let i = 0; i < 60 && my === runId && j.s !== 'done'; i++) { checkDone(j); if (await j.d?.toast(P[j.k].doneText)) set(j, 'done'); await sleep(1000); }
+  let old = true; // 点之前页面上就有的「发布成功」（比如消息列表里的）不算，要等它没了再出现
+  for (let i = 0; i < 60 && my === runId && j.s !== 'done'; i++) { checkDone(j); const t = await j.d?.toast(P[j.k].doneText); if (t && !old) set(j, 'done'); old = old && !!t; await sleep(1000); }
 }
 async function startWork(w, targets) {
   closeJobs(); work = w; const my = runId;
   jobs = targets.map(t => ({ id: t.id || crypto.randomUUID(), k: t.k, a: accOf(t.acc), w: t.w, s: 'wait', run: 0 })).filter(j => j.a);
-  for (const j of jobs) { const c = media.get(j.w.cover); j.w.files = j.w.media.map(id => media.get(id)).filter(p => p && fs.existsSync(p)); j.w.cover = c && fs.existsSync(c) ? c : ''; }
+  for (const j of jobs) { const c = media.get(j.w.cover); j.w.cover = c && fs.existsSync(c) ? c : ''; }
   pushJobs();
   if (jobs[0]) jobs[0].show = true;
   // 用户排过顺序就照他的来；没排过，软件里的先填，会弹出窗口的放最后。
   // 一个一个来，不同时开一堆页面抢网速；等用户登录、验证的不挡后面的，一个平台填了一分半还没好也先往下走
-  (async () => { for (const j of w.ordered ? [...jobs] : [...jobs].sort((x, y) => isExt(x.k) - isExt(y.k))) { if (my !== runId) return; if (j.s !== 'wait') continue; if (!j.w.files.length) { set(j, 'fail', '原来的图片或视频找不到了'); continue; } const r = runJob(j); await Promise.race([r, (async () => { const end = Date.now() + (TEST?.slow || 90000); while (my === runId && ['wait', 'fill'].includes(j.s) && Date.now() < end) await sleep(300); })()]); } })();
+  (async () => { for (const j of w.ordered ? [...jobs] : [...jobs].sort((x, y) => isExt(x.k) - isExt(y.k))) { if (my !== runId) return; if (j.s !== 'wait') continue; const r = runJob(j); await Promise.race([r, (async () => { const end = Date.now() + (TEST?.slow || 90000); while (my === runId && ['wait', 'fill'].includes(j.s) && Date.now() < end) await sleep(300); })()]); } })();
   return jobs.map(pub);
 }
 
@@ -342,7 +354,7 @@ const H = {
     if (r.response !== 1) return; for (const j of jobs.filter(j => j.tab && j.k === k)) set(j, 'skip'); await edges[k]?.close();
     for (let i = 0; i < 5; i++) { try { fs.rmSync(edgeDir(k), { recursive: true, force: true }); break; } catch { await sleep(600); } } saveFail('ext-' + k); await pushAccounts();
   },
-  async music(_e, id) { const j = jobs.find(j => j.id === id); if (j?.k !== 'dy' || !j.d) return false; return j.d.step('选择音乐', () => j.d.clickText(['选择音乐'], 5000), true); },
+  async music(_e, id) { const j = jobs.find(j => j.id === id); if (j?.k !== 'dy' || !j.d) return false; return j.d.step('选择音乐', () => j.d.clickText(['选择音乐'], 5000), true).catch(() => false); },
   // 头条的定时框要等用户选好封面才打得开，所以由用户点一下再选
   async when(_e, id) { const j = jobs.find(j => j.id === id), f = P[j?.k]?.when; if (!f || !j.d || !j.w.ex?.when) return false; return j.d.step('选时间', () => f(j.d, j.w.ex.when), true).catch(() => false); },
   failDiag(_e, key) { if (fails[key]) clipboard.writeText(fails[key]); return !!fails[key]; },
@@ -377,6 +389,8 @@ app.whenReady().then(() => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.once('ready-to-show', () => win.show());
   win.on('close', e => { if (!kept) { e.preventDefault(); win.hide(); app.quit(); } });
+  // 界面自己崩了：草稿和记录都存过，重新打开就好，不留一个白窗口
+  let fell = 0; win.webContents.on('render-process-gone', () => { if (kept || quitting || Date.now() - fell < 10000) return; fell = Date.now(); closeJobs(); H.loginCancel().catch(() => {}); bounds = { x: 0, y: 0, width: 0, height: 0 }; active = null; win.loadURL(ui); });
   win.loadURL(ui);
 });
 app.on('window-all-closed', () => app.quit());

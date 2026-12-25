@@ -11,10 +11,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 class Stop extends Error {}
 class Relogin extends Stop {} // 填到一半被平台退回登录页
+class Hung extends Error {} // 页面卡死了，等不到回答
+const fatal = e => e instanceof Stop || e instanceof Hung;
+// 最多等这么久。卡死的页面不会回答，也不会报错，不设时限就会一直停在「正在填」
+const LIMIT = 40000;
+const limit = (p, ms, why) => { let t; return Promise.race([p, new Promise((_ok, no) => { t = setTimeout(() => no(new Hung(why)), ms); })]).finally(() => clearTimeout(t)); };
 
 class Driver {
-  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false }) {
-    this.wc = wc; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
+  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false, ms = LIMIT }) {
+    this.wc = wc; this.ms = ms; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
     wc.once('destroyed', () => { this.dead = true; });
   }
   async open() {
@@ -26,7 +31,10 @@ class Driver {
     await this.cmd('Runtime.addBinding', { name: 'yigaoSubmit', executionContextName: WORLD });
   }
   close() { this.dead = true; try { this.wc.debugger.detach(); } catch {} }
-  cmd(m, p) { if (this.dead || this.wc.isDestroyed()) throw new Stop('页面关了'); return this.wc.debugger.sendCommand(m, p); }
+  cmd(m, p) {
+    if (this.dead || this.wc.isDestroyed()) throw new Stop('页面关了');
+    return limit(this.wc.debugger.sendCommand(m, p), this.ms, '页面太久没有反应');
+  }
   async ctx() {
     const { frameTree } = await this.cmd('Page.getFrameTree');
     return (await this.cmd('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: WORLD })).executionContextId;
@@ -42,7 +50,7 @@ class Driver {
     for (;;) {
       await this.guard();
       let v = null;
-      try { v = await this.run(fn, args, byValue); } catch (e) { if (e instanceof Stop) throw e; } // 页面跳转时会失败，下一轮再试
+      try { v = await this.run(fn, args, byValue); } catch (e) { if (fatal(e)) throw e; } // 页面跳转时会失败，下一轮再试
       if (v) return v;
       if (Date.now() > end) return null;
       await sleep(400);
@@ -52,7 +60,7 @@ class Driver {
   async captcha() {
     try {
       return await this.run(`()=>deep('iframe[src*="captcha"],iframe[src*="verifycenter"],#captcha_container,#captcha-verify-image,.captcha_verify_container,.captcha-verify-container,.geetest_panel,.tcaptcha-transform,iframe[src*="turing.captcha"]').some(vis)`);
-    } catch (e) { if (e instanceof Stop) throw e; return false; }
+    } catch (e) { if (fatal(e)) throw e; return false; }
   }
   async guard() {
     if (this.dead) throw new Stop('页面关了');
@@ -65,7 +73,7 @@ class Driver {
   async step(name, fn, optional) {
     this.stepName = name; this.onStep(name);
     try { await fn(); return true; } catch (e) {
-      if (e instanceof Stop) throw e;
+      if (fatal(e)) throw e;
       if (optional) { this.miss.push(`${name}：${e.message}`); return false; }
       throw new Error(`「${name}」这一步没做成`, { cause: e });
     }
@@ -214,7 +222,7 @@ class Driver {
     const end = Date.now() + ms;
     for (;;) {
       await this.guard(); let r = null;
-      try { r = await this.run(fn, args); } catch (e) { if (e instanceof Stop) throw e; }
+      try { r = await this.run(fn, args); } catch (e) { if (fatal(e)) throw e; }
       if (r === 'ok') return; if (r?.error) throw new Error(r.error);
       if (Date.now() > end) throw new Error('时间没选好'); await sleep(200);
     }
@@ -237,7 +245,7 @@ class Driver {
       }
       if (await open()) throw new Error('封面框没关上');
     } catch (e) {
-      if (!(e instanceof Stop)) { const b = await this.exact(['取消', '关闭'], 800, c.box).catch(() => null); if (b) await this.press(b); else await this.key('Escape', 'Escape', 27); }
+      if (!fatal(e)) { const b = await this.exact(['取消', '关闭'], 800, c.box).catch(() => null); if (b) await this.press(b); else await this.key('Escape', 'Escape', 27); }
       throw e;
     }
   }
@@ -263,4 +271,4 @@ class Driver {
   // more：发完网址不变的平台，看页面上有没有出现「稿件投递成功」这类字
   toast(more = '') { return this.run(`(more)=>{if(more&&deep('div,span,p,h1,h2,h3').some(e=>!e.children.length&&vis(e)&&new RegExp(more).test(norm(e.textContent))))return true;const m=deep('[class*="toast"],[class*="message"],[class*="notice"],[class*="Toast"],[class*="dialog"],[class*="modal"]').filter(vis).map(e=>norm(e.innerText)).join('|');return /发布成功|发表成功|提交成功|已发表|投递成功|投稿成功/.test(m)}`, [more]).catch(() => false); }
 }
-module.exports = { Driver, Stop, Relogin, sleep };
+module.exports = { Driver, Stop, Relogin, Hung, limit, LIMIT, sleep };

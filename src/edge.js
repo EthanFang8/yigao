@@ -46,12 +46,15 @@ class Tab extends EventEmitter {
   end() { if (this.dead) return; this.dead = true; this.emit('destroyed'); }
 }
 
+// 等这个程序真的退干净。没退干净就再开，新的会把活交给旧的，然后自己退掉
+const left = (p, ms = 5000) => !p || p.exitCode !== null || p.signalCode !== null ? null : Promise.race([new Promise(r => p.once('exit', r)), sleep(ms)]);
+
 class Edge {
   constructor(exe, dir) { this.exe = exe; this.dir = dir; this.id = 0; this.waits = new Map(); }
   alive() { return !!this.proc; }
   start() {
     fs.mkdirSync(this.dir, { recursive: true });
-    const p = this.proc = spawn(this.exe, ['--remote-debugging-pipe', '--user-data-dir=' + this.dir, '--no-first-run', '--no-default-browser-check', '--disable-sync', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const p = this.proc = this.last = spawn(this.exe, ['--remote-debugging-pipe', '--user-data-dir=' + this.dir, '--no-first-run', '--no-default-browser-check', '--disable-sync', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
     const gone = () => { if (this.proc !== p) return; this.proc = null; for (const w of this.waits.values()) w[1](new Error('窗口关了')); this.waits.clear(); const t = this.tab; this.tab = null; t?.end(); };
     p.on('error', gone); p.on('exit', gone); p.stdio[3].on('error', gone); p.stdio[4].on('error', gone); p.stdio[4].on('close', gone);
     let rest = []; p.stdio[4].on('data', d => {
@@ -70,11 +73,12 @@ class Edge {
   }
   // 拿到专用窗口。打不开就报错，由外面改用手动做法
   async open() {
+    await this.shut; // 上一次还没关完就等它关完，不然拿到的是马上要没的窗口
     if (this.tab) { this.tab.fresh(); return this.tab; }
     return Promise.race([this.make(), sleep(25000).then(() => { throw new Error('Edge 没有响应'); })]);
   }
   async make() {
-    const first = !this.proc; if (first) this.start();
+    const first = !this.proc; if (first) { await left(this.last); this.start(); }
     await this.send('Target.setDiscoverTargets', { discover: true }); let id;
     if (first) for (let i = 0; i < 60 && !id; i++) { id = (await this.send('Target.getTargets')).targetInfos.find(t => t.type === 'page')?.targetId; if (!id) await sleep(250); }
     if (!id) id = (await this.send('Target.createTarget', { url: 'about:blank', newWindow: true })).targetId;
@@ -82,9 +86,10 @@ class Edge {
     await t.cmd('Page.enable'); t.main = (await t.cmd('Page.getFrameTree')).frameTree.frame.id; return t;
   }
   // 让它正常关，登录才会存好
-  async close() {
-    const p = this.proc; if (!p) return; const out = new Promise(r => p.once('exit', r));
-    this.send('Browser.close').catch(() => {}); await Promise.race([out, sleep(3000)]); if (this.proc === p) { try { p.kill(); } catch {} }
+  close() { return this.shut ||= this.stop().finally(() => { this.shut = null; }); }
+  async stop() {
+    const p = this.proc; if (!p) return;
+    this.send('Browser.close').catch(() => {}); await left(p, 3000); if (this.proc === p) { try { p.kill(); } catch {} await left(p, 2000); }
   }
 }
 module.exports = { Edge, find };

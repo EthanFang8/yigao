@@ -2,6 +2,7 @@
 // 每个平台的地址、登录判断和填写步骤。
 // 页面元素的位置参考了 MatrixMedia（GPL-2.0-only），见 NOTICE.md。
 // X 和小红书没有 fill：只打开页面，不在页面里运行任何脚本，由用户自己粘贴、拖图、发布。
+const shortTitle = require('./ui/title');
 const len = s => [...String(s || '')].length;
 const cut = (s, n) => [...String(s || '')].slice(0, n).join('');
 const has = (...names) => cs => cs.some(c => names.includes(c.name) && c.value && (!c.expirationDate || c.expirationDate * 1000 > Date.now()));
@@ -105,9 +106,9 @@ const P = {
     async fill(d, w) {
       await d.step(w.kind === 'image' ? '放图片' : '放视频', () => d.files(w.kind === 'image' ? ['input[type=file][accept*="image"]'] : ['input[type=file][accept*="video"]', 'input[type=file]'], w.files, 40000));
       await d.step('写正文', () => d.type(['.post-desc-box .input-editor', '.input-editor', '[contenteditable]'], w.body, 60000, w.tags));
-      const t = w.title.replace(/[，。、/,;:!?'"()[\]{}<>]/g, ' ').trim();
+      const t = w.title.replace(/[，。、/,;:!?'"()[\]{}<>]/g, ' ').trim(), s = shortTitle(w.title);
       if (w.kind === 'image') await d.step('写标题', () => d.type(['input[placeholder*="标题"]'], cut(t, 22), 10000));
-      else if (len(t) >= 6) await d.step('写短标题', () => d.type(['input[placeholder*="短标题"]', 'input[placeholder*="概括"]'], cut(t, 16), 10000), true);
+      else if (len(s) >= 6) await d.step('写短标题', () => d.type(['input[placeholder*="短标题"]', 'input[placeholder*="概括"]'], s, 10000), true);
       const x = w.ex || {};
       return extras(d, [
         ['视频标注', x.state, () => d.pick(['.post-with-mark-tag .select-display'], '.mark-tag-option .option-main', [x.state], '.post-with-mark-tag .select-display')],

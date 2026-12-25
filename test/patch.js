@@ -11,6 +11,9 @@ exports.patch = P => {
   }
 };
 
+// 测试里不等 40 秒
+if (process.env.YIGAO_LIMIT) exports.limit = +process.env.YIGAO_LIMIT;
+
 // 更新测试：用同一套下载和校验代码，最后「运行安装程序」这一步只记下来，不真的装
 if (process.env.YIGAO_UPDATE) {
   exports.updateConfig = process.env.YIGAO_UPDATE;
