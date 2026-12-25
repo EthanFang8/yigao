@@ -22,11 +22,15 @@ async function cdp(port, pick, what) {
 }
 const isUi = t => t.type === 'page' && /ui\/index\.html/.test(t.url);
 async function open() { sh('open', '-a', app, '--args', '--remote-debugging-port=9333'); const ui = await cdp(9333, isUi, '软件界面'); await until(() => ui.js(`!!document.querySelector('h1')`), '第一页'); await sleep(1200); return ui; }
+// 第二个头条账号是不是还认得（ok 是软件自己看登录记录得出的）
+const ok = ui => ui.js(`api.load().then(d=>d.accounts.filter(a=>a.k==='tt').at(-1).ok)`);
+// 系统有没有因为一稿去问某个权限
+const heard = (what, ms) => all('log', 'show', '--last', Math.ceil(ms / 1000 + 5) + 's', '--style', 'compact', '--predicate', `process == "tccd" AND eventMessage MATCHES ".*(${what}).*"`).split('\n').filter(l => /PROMPT/i.test(l) && new RegExp(what).test(l));
 const gone = () => until(() => !pid(), '软件退出', 20000);
 const put = (sel, t) => `(e=>{e.value=${JSON.stringify(t)};e.dispatchEvent(new Event('input',{bubbles:true}))})(document.querySelector('${sel}'))`;
 
 async function installed() {
-  const mnt = fs.mkdtempSync(path.join(os.tmpdir(), 'dmg-')); sh('hdiutil', 'attach', path.join(out, `Yigao-${v}-Mac.dmg`), '-mountpoint', mnt); await sleep(3000); look('0-dmg'); console.log(fs.readdirSync(mnt)); assert(fs.existsSync(path.join(mnt, '第一次打开看这里.txt')));
+  const mnt = fs.mkdtempSync(path.join(os.tmpdir(), 'dmg-')); sh('hdiutil', 'attach', path.join(out, `Yigao-${v}-Mac.dmg`), '-mountpoint', mnt); sh('open', mnt); await sleep(6000); look('0-dmg'); console.log(fs.readdirSync(mnt)); assert(fs.existsSync(path.join(mnt, '第一次打开看这里.txt')));
   sh('ditto', path.join(mnt, '一稿.app'), app); sh('hdiutil', 'detach', mnt, '-force');
   const c = path.join(app, 'Contents'), info = JSON.parse(sh('plutil', '-convert', 'json', '-o', '-', path.join(c, 'Info.plist')));
   sh('codesign', '--verify', '--deep', '--strict', app); assert.match(all('codesign', '-dvv', app), /Signature=adhoc/); sh('lipo', path.join(c, 'MacOS', '一稿'), '-verify_arch', 'arm64', 'x86_64');
@@ -41,13 +45,21 @@ async function installed() {
   await until(() => J('drafts').list[0].title === '粘贴进来的字', '存草稿', 10000); say('快捷键', '⌘A 全选、⌘V 粘贴能用，草稿存上了');
   await ui.js(`document.querySelector('nav [data-a=upcheck]').click()`); await sleep(6000); say('检查更新', await ui.js(`document.querySelector('nav .foot').textContent`));
   await ui.js(`document.querySelector('nav [data-go=accounts]').click()`); await sleep(800); await ui.shot('3-账号'); assert.match(await ui.js(`document.querySelector('.pl li:nth-child(3)').textContent`), /专用 Edge 窗口/, '机器上有 Edge，应该找得到');
-  // 视频号以外的平台要在软件里登录：打开一次真的登录页，只看能不能显示，不登录
-  await ui.js(`document.querySelector('[data-a=login][data-k=tt]').click()`); await sleep(12000); look('4-登录页'); await ui.js(`document.querySelector('[data-a=logincancel]').click()`); await sleep(800);
+  // 视频号以外的平台要在软件里登录：打开真的登录页，只看能不能显示，不登录。最后一个留着，放一条假的登录记录，好看换版本后还在不在
+  const t0 = Date.now(); for (const k of ['dy', 'tt']) {
+    await ui.js(`document.querySelector('[data-a=login][data-k=${k}]').click()`); const pg = await cdp(9333, t => t.type === 'page' && !isUi(t) && /^https/.test(t.url), k + ' 登录页'), seen = () => pg.js(`document.readyState+' '+location.host+location.pathname+' 字数'+(document.body?.innerText.trim().length||0)+' 图'+document.images.length`);
+    await until(async () => +/字数(\d+)/.exec(await seen())[1] > 20, k + ' 登录页有内容', 30000).catch(e => say('留意', e.message)); await sleep(5000); say('登录页', `${k}：${await seen().catch(e => e.message)}`); look('4-登录页-' + k);
+    if (k === 'tt') { await pg.send('Network.setCookie', { name: 'sessionid', value: 'ci', domain: '.toutiao.com', path: '/', secure: true, httpOnly: true, expires: Date.now() / 1000 + 9e6 }); await sleep(1500); if (await ui.js(`!document.querySelector('#login').hidden`)) await ui.js(`document.querySelector('[data-a=logindone]').click()`); await until(() => J('accounts').length === 2, '加上第二个头条账号', 15000); }
+    else { await ui.js(`document.querySelector('[data-a=logincancel]').click()`); await sleep(1500); }
+  }
+  const mic = heard('kTCCServiceMicrophone|kTCCServiceCamera', Date.now() - t0); say('麦克风', mic.length ? '被问了：' + mic.slice(0, 3).join('｜').slice(0, 600) : '登录页没有惊动系统的麦克风和摄像头提示');
+  assert.equal(await ok(ui), true, '刚放的登录记录要认得');
   // 最小化再从程序坞点回来；按 ⌘W 关掉，再打开
   keys('m'); await sleep(2500); sh('open', '-a', app); await sleep(2500); look('5-点回来'); keys('w'); await gone(); ui = await open(); assert.equal(await ui.js(`document.querySelector('#title').value`), '粘贴进来的字'); say('关掉再开', '⌘W 后正常退出，再打开草稿还在');
   const chain = all('security', 'find-generic-password', '-s', 'Yigao Safe Storage'); look('6-第二次打开'); keys('q'); await gone(); say('钥匙串', /Yigao Safe Storage/.test(chain) ? '登录信息的钥匙存在钥匙串里，第二次打开没有再问' : '没找到：' + chain.slice(0, 200));
   // 换成「新版」：内容变了，签名也跟着变，看系统会不会要用户重新允许读钥匙串
   sh('plutil', '-replace', 'NSHumanReadableCopyright', '-string', 'next', path.join(c, 'Info.plist')); sh('codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', app); sh('open', '-a', app, '--args', '--remote-debugging-port=9333'); await sleep(12000); look('7-换了新版再打开');
+  ui = await cdp(9333, isUi, '新版界面'); say('换新版后的登录', await ok(ui) ? '登录还在' : '登录没了');
   const asks = all('pgrep', '-l', 'SecurityAgent'); say('换新版后', `钥匙串提示进程：${asks || '没有'}`); all('pkill', '-9', '-f', app + '/Contents/'); all('pkill', '-9', 'SecurityAgent'); await sleep(2000);
   sh('codesign', '--force', '--deep', '--sign', '-', app);
 }
@@ -57,8 +69,8 @@ async function filling(kind) {
   const src = path.join(dir, '我的 素材'); fs.cpSync(media, src, { recursive: true }); // 路径里有中文和空格也要能放进去
   const files = kind === 'video' ? [src + '/v.mp4'] : [1, 2, 3].map(i => `${src}/${i}.png`), names = files.map(f => path.basename(f));
   const p = spawn(require('electron'), ['--inspect=9240', '--remote-debugging-port=9334', '--no-proxy-server', process.cwd()], { stdio: 'ignore', env: { ...process.env, YIGAO_TEST: path.resolve('test/patch.js'), YIGAO_ORIGIN: origin, YIGAO_DATA: dir } });
-  try {
-    const ui = await cdp(9334, isUi, '软件界面'), main = await cdp(9240, () => true, '主程序'), M = e => main.js(`(async()=>{const T=global.__t,{dialog,shell}=process.mainModule.require('electron');${e}})()`); await until(() => ui.js(`!!document.querySelector('h1')`), '第一页'); await sleep(800);
+  let M; try {
+    const ui = await cdp(9334, isUi, '软件界面'), main = await cdp(9240, () => true, '主程序'); M = e => main.js(`(async()=>{const T=global.__t,{dialog,shell}=process.mainModule.require('electron');${e}})()`); await until(() => ui.js(`!!document.querySelector('h1')`), '第一页'); await sleep(800);
     await M(`dialog.showOpenDialog=async()=>({filePaths:${JSON.stringify(files)}});global.__o=[];shell.openExternal=async u=>{global.__o.push(u)}`);
     const click = s => ui.js(`(b=>{if(!b)throw new Error('没有 '+${JSON.stringify(s)});b.click()})(document.querySelector(${JSON.stringify(s)}))`), st = () => M(`return Object.fromEntries(T.jobs.map(j=>[j.k,j.s+(j.msg?':'+j.msg:'')+(j.manual?'|手动':'')]))`);
     const inPage = (who, code) => M(`const j=T.jobs.find(j=>j.k==='${who}');const code=${JSON.stringify(`(()=>{const f=(r,s)=>{for(const e of r.querySelectorAll('*')){if(e.matches(s))return e;if(e.shadowRoot){const x=f(e.shadowRoot,s);if(x)return x}}};${code}})()`)};return j.tab?(await j.tab.cmd('Runtime.evaluate',{expression:code,returnByValue:true})).result.value:j.view.webContents.executeJavaScript(code)`);
@@ -68,7 +80,7 @@ async function filling(kind) {
     await ui.js(put('#title', '傍晚六点，上山等一场日落')); await ui.js(put('#body', '第一行：云压得很低。\n第二行 <b>不是标签</b>')); await sleep(400);
     if (await ui.js(`document.querySelector('.sw[data-k=sph]').getAttribute('aria-checked')`) !== 'true') await click('.sw[data-k=sph]'); await sleep(400); await click('.go[data-go=tune]'); await sleep(600); await ui.shot(`m-${kind}-1-微调`); await click('[data-a=start]');
     await until(async () => (await st()).ks === 'verify', '快手停在验证'); await M(`T.jobs.find(j=>j.k==='ks').view.webContents.executeJavaScript("document.querySelector('#cap').click()")`);
-    await until(async () => /^login/.test((await st()).sph || ''), 'Edge 窗口等扫码 ' + JSON.stringify(await st())); await sleep(1500); look(`m-${kind}-2-Edge扫码`); const f1 = front(); await click('.jobs button:nth-child(3)'); await sleep(400); await click('[data-a=front]'); await sleep(1500); look(`m-${kind}-3-点了显示窗口`); say('Edge 窗口', `弹出时最前面是 ${f1}，点「显示窗口」后是 ${front()}`);
+    await until(async () => /^login/.test((await st()).sph || ''), 'Edge 窗口等扫码').catch(async e => { look(`m-${kind}-卡住`); throw new Error(e.message + JSON.stringify(await st()) + await M(`const o=[];for(const j of T.jobs){const w=j.view?.webContents;if(w)o.push([j.k,j.now,w.getURL(),w.isLoading(),w.isCrashed(),await Promise.race([w.executeJavaScript("document.readyState+' '+document.visibilityState+' '+!!document.querySelector('#captcha_container')"),new Promise(r=>setTimeout(r,3000,'网页没有回应'))])].join())}return ' '+o.join('；')`)); }); await sleep(1500); look(`m-${kind}-2-Edge扫码`); const f1 = front(); await click('.jobs button:nth-child(3)'); await sleep(400); await click('[data-a=front]'); await sleep(1500); look(`m-${kind}-3-点了显示窗口`); say('Edge 窗口', `弹出时最前面是 ${f1}，点「显示窗口」后是 ${front()}`);
     await inPage('sph', `f(document,'#ok').click()`);
     await until(async () => Object.values(await st()).every(s => s.startsWith('ready')), '全部填好', 90000).catch(async e => { throw new Error(e.message + JSON.stringify(await st())); }); const s = await st(); console.log(kind, s); assert(!/手动/.test(s.sph), '视频号应该在 Edge 窗口里填好'); assert.equal(posted.length, 0, '没点发布就发出去了'); look(`m-${kind}-4-都填好`);
     if (kind === 'image') await dragging(ui, M, click, names);
@@ -84,7 +96,7 @@ async function filling(kind) {
     await until(async () => { const s = await st(); return ['dy', 'ks', 'sph', 'tt'].every(k => s[k] === 'done'); }, '认出已提交', 30000); say(kind === 'video' ? '视频' : '图文', '抖音、快手、头条在软件里填好，视频号在真的 Edge 窗口里填好；都停在发布前，点了才算交');
     // Mac 上关掉最后一个窗口，Edge 自己还开着，再发一次要能打开
     await click('[data-a=finish]').catch(() => {}); await sleep(300); await click('[data-a=finish]').catch(() => {});
-  } finally { const edge = () => all('pgrep', '-f', dir + '/edge-window').split('\n').filter(Boolean).length, n = edge(); keys('q'); await Promise.race([new Promise(r => p.once('exit', r)), sleep(9000)]); p.kill('SIGKILL'); await sleep(1500); console.log(`专用 Edge 进程：退出前 ${n}，退出后 ${edge()}`); if (n && edge()) say('留意', '一稿退出后专用 Edge 还在'); all('pkill', '-9', '-f', dir); }
+  } finally { const edge = () => all('pgrep', '-f', dir + '/edge-window').split('\n').filter(Boolean).length, n = edge(); await M(`setTimeout(()=>process.mainModule.require('electron').app.quit(),200)`).catch(() => {}); await Promise.race([new Promise(r => p.once('exit', r)), sleep(9000)]); if (p.exitCode === null) console.log('9 秒还没退出'); p.kill('SIGKILL'); await sleep(1500); console.log(`专用 Edge 进程：退出前 ${n}，退出后 ${edge()}`); if (n && edge()) say('留意', '一稿退出后专用 Edge 还在'); all('pkill', '-9', '-f', dir); }
 }
 // 从软件里把图拖进小红书的页面。只用来测，真的小红书页面里不跑任何脚本
 async function dragging(ui, M, click, names) {
@@ -96,7 +108,7 @@ async function dragging(ui, M, click, names) {
 }
 
 async function blocked() {
-  sh('xattr', '-w', 'com.apple.quarantine', `0083;${Math.floor(Date.now() / 1000).toString(16)};Safari;`, app); say('系统怎么判', all('spctl', '-a', '-vv', app)); spawn('open', [app], { stdio: 'ignore', detached: true }).unref(); await sleep(12000); look('9-第一次打开被拦');
+  sh('xattr', '-w', 'com.apple.quarantine', `0083;${Math.floor(Date.now() / 1000).toString(16)};Safari;`, app); say('系统怎么判', all('spctl', '-a', '-vv', app)); spawn('open', [app], { stdio: 'ignore', detached: true }).unref(); for (const n of [1, 2, 3]) { await sleep(20000); look('9-第一次打开被拦-' + n); }
   all('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); await sleep(8000); look('9-隐私与安全性');
 }
 
