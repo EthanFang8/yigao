@@ -52,16 +52,11 @@ async function installed() {
     if (k === 'tt') { await pg.send('Network.setCookie', { name: 'sessionid', value: 'ci', domain: '.toutiao.com', path: '/', secure: true, httpOnly: true, expires: Date.now() / 1000 + 9e6 }); await sleep(1500); if (await ui.js(`!document.querySelector('#login').hidden`)) await ui.js(`document.querySelector('[data-a=logindone]').click()`); await until(() => J('accounts').length === 2, '加上第二个头条账号', 15000); }
     else { await ui.js(`document.querySelector('[data-a=logincancel]').click()`); await sleep(1500); }
   }
-  const mic = heard('kTCCServiceMicrophone|kTCCServiceCamera', Date.now() - t0); say('麦克风', mic.length ? '被问了：' + mic.slice(0, 3).join('｜').slice(0, 600) : '登录页没有惊动系统的麦克风和摄像头提示');
+  const mic = heard('kTCCServiceMicrophone|kTCCServiceCamera', Date.now() - t0); say('麦克风', mic.length ? `被问了，来问的是 ${all('ps', '-o', 'comm=', '-p', /msgID=(\d+)/.exec(mic[0])?.[1] || '1')}` : '登录页没有惊动系统的麦克风和摄像头提示'); console.log(all('system_profiler', 'SPAudioDataType')); all('pkill', '-9', 'UserNotificationCenter');
   assert.equal(await ok(ui), true, '刚放的登录记录要认得');
   // 最小化再从程序坞点回来；按 ⌘W 关掉，再打开
   keys('m'); await sleep(2500); sh('open', '-a', app); await sleep(2500); look('5-点回来'); keys('w'); await gone(); ui = await open(); assert.equal(await ui.js(`document.querySelector('#title').value`), '粘贴进来的字'); say('关掉再开', '⌘W 后正常退出，再打开草稿还在');
   const chain = all('security', 'find-generic-password', '-s', 'Yigao Safe Storage'); look('6-第二次打开'); keys('q'); await gone(); say('钥匙串', /Yigao Safe Storage/.test(chain) ? '登录信息的钥匙存在钥匙串里，第二次打开没有再问' : '没找到：' + chain.slice(0, 200));
-  // 换成「新版」：内容变了，签名也跟着变，看系统会不会要用户重新允许读钥匙串
-  sh('plutil', '-replace', 'NSHumanReadableCopyright', '-string', 'next', path.join(c, 'Info.plist')); sh('codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', app); sh('open', '-a', app, '--args', '--remote-debugging-port=9333'); await sleep(12000); look('7-换了新版再打开');
-  ui = await cdp(9333, isUi, '新版界面'); say('换新版后的登录', await ok(ui) ? '登录还在' : '登录没了');
-  const asks = all('pgrep', '-l', 'SecurityAgent'); say('换新版后', `钥匙串提示进程：${asks || '没有'}`); all('pkill', '-9', '-f', app + '/Contents/'); all('pkill', '-9', 'SecurityAgent'); await sleep(2000);
-  sh('codesign', '--force', '--deep', '--sign', '-', app);
 }
 
 async function filling(kind) {
@@ -108,12 +103,22 @@ async function dragging(ui, M, click, names) {
 }
 
 async function blocked() {
+  all('pkill', '-9', 'UserNotificationCenter');
   sh('xattr', '-w', 'com.apple.quarantine', `0083;${Math.floor(Date.now() / 1000).toString(16)};Safari;`, app); say('系统怎么判', all('spctl', '-a', '-vv', app)); spawn('open', [app], { stdio: 'ignore', detached: true }).unref(); for (const n of [1, 2, 3]) { await sleep(20000); look('9-第一次打开被拦-' + n); }
   all('open', 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security'); await sleep(8000); look('9-隐私与安全性');
 }
 
+async function renewed() {
+  all('xattr', '-dr', 'com.apple.quarantine', app); all('pkill', '-9', 'CoreServicesUIAgent');
+  // 换成「新版」：内容变了，签名也跟着变，看系统会不会要用户重新允许读钥匙串
+  sh('plutil', '-replace', 'NSHumanReadableCopyright', '-string', 'next', path.join(app, 'Contents', 'Info.plist')); sh('codesign', '--force', '--sign', '-', '--preserve-metadata=entitlements', app); sh('open', '-a', app, '--args', '--remote-debugging-port=9333'); await sleep(12000); look('7-换了新版再打开');
+  const ui = await cdp(9333, isUi, '新版界面'); const r = await Promise.race([ok(ui).catch(e => e.message), sleep(8000).then(() => '系统在等用户允许读钥匙串')]); say('换新版后的登录', r === true ? '不用问，登录还在' : r); look('7-换了新版在等什么');
+  const asks = all('pgrep', '-l', 'SecurityAgent'); say('换新版后', `钥匙串提示进程：${asks || '没有'}`); all('pkill', '-9', '-f', app + '/Contents/'); all('pkill', '-9', 'SecurityAgent'); await sleep(2000);
+  sh('codesign', '--force', '--deep', '--sign', '-', app);
+}
+
 all('defaults', 'write', '-g', 'AppleLanguages', '-array', 'zh-Hans-CN', 'en-US'); let bad = 0;
-for (const [n, f] of [['装和打开', installed], ['填图文', () => filling('image')], ['填视频', () => filling('video')], ['系统拦截', blocked]]) { console.log(`::group::${n}`); try { await f(); } catch (e) { bad = 1; look('x-' + n); console.log(e.stack); console.log('::endgroup::'); console.log(`::error title=Mac ${box} ${n}::${e.message.replace(/\n/g, '；')}`); all('pkill', '-9', '-f', app + '/Contents/'); await sleep(1500); continue; } console.log('::endgroup::'); }
+for (const [n, f] of [['装和打开', installed], ['填图文', () => filling('image')], ['填视频', () => filling('video')], ['系统拦截', blocked], ['换新版', renewed]]) { console.log(`::group::${n}`); try { await f(); } catch (e) { bad = 1; look('x-' + n); console.log(e.stack); console.log('::endgroup::'); console.log(`::error title=Mac ${box} ${n}::${e.message.replace(/\n/g, '；')}`); all('pkill', '-9', '-f', app + '/Contents/'); await sleep(1500); continue; } console.log('::endgroup::'); }
 // 截图缩小后写进日志，看日志就能看到界面
 console.log('::group::截图'); for (const f of fs.readdirSync(shots).sort()) { const j = path.join(os.tmpdir(), 's.jpg'); if (spawnSync('sips', ['-Z', '1200', '-s', 'format', 'jpeg', '-s', 'formatOptions', '55', path.join(shots, f), '--out', j], { timeout: 20000 }).status) continue; for (const l of fs.readFileSync(j).toString('base64').match(/.{1,4000}/g)) console.log(`IMG:${f.replace(/\.png$/, '')}:${l}`); } console.log('::endgroup::');
 await new Promise(r => process.stdout.write('', r)); process.exit(bad);

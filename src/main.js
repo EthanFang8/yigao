@@ -89,8 +89,6 @@ function makeView(a) {
   v.setBackgroundColor('#ffffff'); v.setBorderRadius?.(16);
   const wc = v.webContents;
   wc.session.setPermissionRequestHandler((_w, p, cb) => cb(['fullscreen', 'clipboard-sanitized-write'].includes(p)));
-  // 平台的登录页会来打听麦克风，Mac 上不拦的话，系统会弹出「一稿想访问麦克风」。一稿用不到，直接答没有
-  if (MAC) wc.session.setPermissionCheckHandler((_w, p) => p !== 'media');
   wc.on('will-navigate', (e, u) => { if (!sameSite(u, a.k)) e.preventDefault(); });
   wc.setWindowOpenHandler(({ url }) => sameSite(url, a.k) || url === 'about:blank' ? { action: 'allow', overrideBrowserWindowOptions: { parent: win, autoHideMenuBar: true, webPreferences: { partition: part(a), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } } } : { action: 'deny' });
   wc.on('will-prevent-unload', e => e.preventDefault());
