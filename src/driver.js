@@ -13,7 +13,8 @@ class Stop extends Error {}
 class Relogin extends Stop {} // 填到一半被平台退回登录页
 
 class Driver {
-  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false }) {
+  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false, mac = process.platform === 'darwin' }) {
+    this.mac = mac;
     this.wc = wc; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
     wc.once('destroyed', () => { this.dead = true; });
   }
@@ -99,9 +100,10 @@ class Driver {
     await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.click()}'); await sleep(900);
   }
   async key(key, code, vk, extra = {}) {
-    const k = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...extra };
+    // Mac 的原生键码是另一套，不能拿 Windows 的来充数，不填就行
+    const v = { windowsVirtualKeyCode: vk, ...(this.mac ? {} : { nativeVirtualKeyCode: vk }) }, k = { key, code, ...v, ...extra };
     await this.cmd('Input.dispatchKeyEvent', { type: extra.text ? 'keyDown' : 'rawKeyDown', ...k });
-    await this.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    await this.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key, code, ...v });
   }
   async type(css, text, ms, tags = [], fmt = t => `#${t}`) {
     const o = await this.find(css, ms);
@@ -112,7 +114,7 @@ class Driver {
     for (let i = 0; i < 2; i++) {
       await this.on(o, 'function(){this.scrollIntoView({block:"center"});this.focus()}');
       await sleep(150);
-      if (norm(await read())) { await this.key('a', 'KeyA', 65, { modifiers: 2, commands: ['selectAll'] }); await this.key('Backspace', 'Backspace', 8, { commands: ['deleteBackward'] }); await sleep(150); }
+      if (norm(await read())) { await this.key('a', 'KeyA', 65, { modifiers: this.mac ? 4 : 2, commands: ['selectAll'] }); await this.key('Backspace', 'Backspace', 8, { commands: ['deleteBackward'] }); await sleep(150); }
       const lines = String(text).split('\n');
       for (let n = 0; n < lines.length; n++) {
         if (n) await this.key('Enter', 'Enter', 13, { text: '\r' });

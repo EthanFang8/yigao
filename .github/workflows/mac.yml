@@ -1,0 +1,66 @@
+name: Mac 安装包
+
+# 只打包和检查，不发布。一个 dmg 里两种芯片都有，在 Intel 和苹果芯片的真 Mac 上各装一次、打开、用模拟网页填一遍
+on:
+  push:
+    branches: [main, "ci-**"]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node scripts/dist-mac.js
+      - name: 挑出 dmg，记下校验码
+        run: |
+          mkdir out; cp dist/*-Mac.dmg out/; ls -la dist out; cat dist/latest-mac.yml || true
+          cd out; for f in *.dmg; do echo "::notice title=Mac 安装包::$f $(stat -f %z "$f") 字节 SHA-256 $(shasum -a 256 "$f" | cut -d' ' -f1)"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yigao-mac
+          path: out/*
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel, macos-15, macos-26] # 后两个是苹果芯片
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: yigao-mac
+          path: out
+      - run: node scripts/ci-mac.mjs out shots test/media
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-shots-${{ matrix.os }}
+          path: shots/*
+          retention-days: 7
+          if-no-files-found: ignore

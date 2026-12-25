@@ -1,13 +1,14 @@
 'use strict';
-// 视频号用的专用窗口：打开用户电脑上装好的 Edge，资料放在一稿自己的文件夹里，和平时的 Edge 分开。
+// 视频号用的专用窗口：打开用户电脑上装好的 Edge（Windows 和 Mac 都行），资料放在一稿自己的文件夹里，和平时的 Edge 分开。
 // 用管道控制，不开本机端口。不改浏览器标识，也不加任何隐藏自己的参数。
-const { spawn } = require('child_process'), fs = require('fs'), path = require('path'), { EventEmitter } = require('events');
+const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function find(test) {
+function find(test, { platform = process.platform, env: e = process.env, home = os.homedir(), root = '/' } = {}) {
   if (test) return fs.existsSync(test) ? test : null;
-  if (process.platform !== 'win32') return null;
-  const e = process.env;
+  // Mac 上装给所有人的在 /Applications，只装给自己的在个人文件夹里
+  if (platform === 'darwin') return [root, home].map(d => path.join(d, 'Applications', 'Microsoft Edge.app', 'Contents', 'MacOS', 'Microsoft Edge')).find(f => fs.existsSync(f)) || null;
+  if (platform !== 'win32') return null;
   return [e['ProgramFiles(x86)'], e.ProgramFiles, e.LOCALAPPDATA].filter(Boolean).map(d => path.join(d, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(f => fs.existsSync(f)) || null;
 }
 

@@ -6,6 +6,9 @@ const { Driver, Stop, Relogin, sleep } = require('./driver');
 const { Edge, find: findEdge } = require('./edge');
 const TEST = !app.isPackaged && process.env.YIGAO_TEST ? require(process.env.YIGAO_TEST) : null;
 if (TEST) TEST.patch(P);
+const MAC = TEST?.mac ?? process.platform === 'darwin';
+// 出错信息里写明是 Mac，好分清是哪边的问题
+const about = () => app.getVersion() + (MAC ? `（Mac ${process.getSystemVersion()}，${process.arch === 'arm64' ? '苹果芯片' : 'Intel'}）` : '');
 
 // 自己的名字和数据目录，不和任何别的软件共用
 app.setName('Yigao');
@@ -120,7 +123,7 @@ function trail(wc) {
 }
 async function loginDiag(a, l, why) {
   const cs = await cookiesOf(a).catch(() => []);
-  return JSON.stringify({ 平台: P[a.k].name, 问题: why, 时间: new Date().toLocaleString('zh-CN', { hour12: false }), 版本: app.getVersion(), 走过的页面: l, ...(a.ext ? { 窗口: '专用 Edge' } : { sessionid个数: cs.filter(c => c.name === 'sessionid').length, 登录记录: cs.map(c => `${c.name} | ${c.domain} ${c.hostOnly ? '只限本站' : '整个域'} | ${c.value ? '有' : '空'} | ${c.session ? '关软件就失效' : c.expirationDate * 1000 < Date.now() ? '已过期' : '长期'}`) }) }, null, 1);
+  return JSON.stringify({ 平台: P[a.k].name, 问题: why, 时间: new Date().toLocaleString('zh-CN', { hour12: false }), 版本: about(), 走过的页面: l, ...(a.ext ? { 窗口: '专用 Edge' } : { sessionid个数: cs.filter(c => c.name === 'sessionid').length, 登录记录: cs.map(c => `${c.name} | ${c.domain} ${c.hostOnly ? '只限本站' : '整个域'} | ${c.value ? '有' : '空'} | ${c.session ? '关软件就失效' : c.expirationDate * 1000 < Date.now() ? '已过期' : '长期'}`) }) }, null, 1);
 }
 const T = TEST ? 150 : 1000;
 /* 视频号：直接问平台登录还有没有效。在它自己的页面里问，带的就是这个窗口真实的登录。
@@ -189,7 +192,7 @@ const wipe = a => session.fromPartition(part(a)).clearStorageData({ storages: ['
 
 // 用用户平时的浏览器，自己放文字和图
 function byHand(j, why = '') { j.d?.close(); j.d = null; j.tab = null; j.manual = true; j.out = false; if (j.s === 'skip') return; set(j, 'ready', why); }
-const diagOf = async (j, o) => JSON.stringify({ 平台: P[j.k].name, 类型: j.w.kind, ...o, 版本: app.getVersion(), 走过的页面: j.trail.slice(-12), ...(await j.d?.look()) }, null, 1);
+const diagOf = async (j, o) => JSON.stringify({ 平台: P[j.k].name, 类型: j.w.kind, ...o, 版本: about(), 走过的页面: j.trail.slice(-12), ...(await j.d?.look()) }, null, 1);
 async function runJob(j, again) {
   const p = P[j.k], my = runId, mine = ++j.run, gone = () => my !== runId || mine !== j.run || (j.tab ? j.tab.isDestroyed() : !alive(j.view)), stop = () => gone() || j.s === 'skip' || j.out;
   j.d?.close(); drop(j.view); j.d = null; j.out = false; j.force = false; if (!again) j.scanned = false; j.tab = null; j.manual = false; j.diag = '';
@@ -351,6 +354,16 @@ const H = {
   about: () => shell.openPath(path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'), 'NOTICE.md'))
 };
 
+// Mac 的复制、粘贴、全选这些快捷键是靠菜单生效的，没有菜单就按不动。Windows 不需要，照旧不显示菜单
+function macMenu() {
+  const line = { type: 'separator' }, i = (role, label) => ({ role, label });
+  return [
+    { label: '一稿', submenu: [i('about', '关于一稿'), line, i('hide', '隐藏一稿'), i('hideOthers', '隐藏其他'), i('unhide', '全部显示'), line, i('quit', '退出一稿')] },
+    { label: '编辑', submenu: [i('undo', '撤销'), i('redo', '重做'), line, i('cut', '剪切'), i('copy', '拷贝'), i('paste', '粘贴'), i('pasteAndMatchStyle', '粘贴并匹配样式'), i('delete', '删除'), i('selectAll', '全选')] },
+    { label: '窗口', role: 'window', submenu: [i('minimize', '最小化'), i('zoom', '缩放'), i('togglefullscreen', '全屏'), line, i('close', '关闭窗口')] }
+  ];
+}
+
 app.on('session-created', s => s.setSpellCheckerEnabled(false)); // 不为拼写检查去下载词典
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
@@ -358,11 +371,12 @@ app.whenReady().then(() => {
   accounts = read('accounts', []); history = read('history', []); fails = read('login-fails', {}); modes = loadModes(); prefs = read('prefs', {}); drafts = loadDrafts(); if (drafts.length) { saveDrafts(); if (!('cur' in prefs)) { prefs.cur = drafts[0].id; write('prefs', prefs); } }
   try { fs.rmSync(cropDir(), { recursive: true, force: true }); } catch {}
   protocol.handle('yigao-media', r => serve(media.get(new URL(r.url).pathname.slice(1)), r.headers.get('range')));
-  up = require('./update')({ send, test: TEST, busy: () => jobs.some(j => !['done', 'skip'].includes(j.s)),
+  up = require('./update')({ send, test: TEST, mac: MAC, busy: () => jobs.some(j => !['done', 'skip'].includes(j.s)),
     async beforeInstall() { send('flush'); await sleep(400); store.flush(); if (store.pending().some(n => NAMES[n])) return false; closeJobs(); await Promise.all([keepLogins(), closeEdges()]); kept = true; return true; } });
-  Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate(macMenu()) : null);
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 1020, minHeight: 680, show: false, backgroundColor: '#e9f3ff', title: '一稿',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 14 } } : {}), // 红黄绿三个按钮放在顶上那条空白里
     ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#14243d', height: 40 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
   });
@@ -380,6 +394,8 @@ app.whenReady().then(() => {
   win.loadURL(ui);
 });
 app.on('window-all-closed', () => app.quit());
+// Mac：窗口收起来以后，点程序坞的图标要能回来
+app.on('activate', () => { if (!win || win.isDestroyed() || quitting) return; if (win.isMinimized()) win.restore(); win.show(); });
 // 有的平台给的登录记录关掉软件就没了，退出前存 30 天，免得每次打开都要重新扫码
 async function keepLogins() {
   for (const a of accounts) {

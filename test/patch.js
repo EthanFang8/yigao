@@ -1,4 +1,5 @@
 'use strict';
+if (process.env.YIGAO_MAC) exports.mac = true; // 在别的系统上走一遍 Mac 才有的那几处
 // 测试时把平台地址换成本机模拟网页。安装包里不会加载这个文件。
 exports.patch = P => {
   const o = process.env.YIGAO_ORIGIN; const paths = { dy: 'creator-micro/content/upload', ks: 'article/publish/video', sph: 'platform/post/create', tt: 'profile_v4/publish', xhs: 'publish/publish', x: 'intent/post', bili: 'platform/upload/video/frame' };
