@@ -231,7 +231,7 @@ const A={
  fresh(){put(null);api.saveDraft(null,null);go('write');$('#title')?.focus()},
  async opend(d){if(d.id!==S.id){save(1);const x=await api.openDraft(d.id);if(!x)return;put(x)}go('write')},
  copyd(d){save(1);const x=S.drafts.find(x=>x.id===d.id),n={...structuredClone(x),id:uid(),name:dname(x)+' 副本',at:Date.now()};S.drafts.unshift(n);api.saveDraft(n);draw();toast('复制了一份')},
- async deld(d){const x=S.drafts.find(x=>x.id===d.id),mine=S.id===d.id;if(mine){save(1);clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}S.drafts=S.drafts.filter(y=>y.id!==d.id);await api.delDraft(d.id);draw();toast('已删除',()=>{const y={...x};S.drafts.unshift(y);api.saveDraft(y);draw()})},
+ async deld(d){const mine=S.id===d.id;if(mine)save(1);const x=S.drafts.find(x=>x.id===d.id);if(mine){clearTimeout(sv);Object.assign(S,blank());last='';api.saveDraft(null,null)}S.drafts=S.drafts.filter(y=>y.id!==d.id);await api.delDraft(d.id);draw();toast('已删除',()=>{const y={...x};S.drafts.unshift(y);api.saveDraft(y);draw()})},
  async pick(){add(await api.pick(S.kind))},
  delm(d){const o=S.media.splice(d.i,1)[0];draw();toast('已去掉',()=>{S.media.splice(d.i,0,o);draw()})},
  plat(d,b){S.on[d.k]=!S.on[d.k];b.setAttribute('aria-checked',!!S.on[d.k]);clearTimeout(A.pt);A.pt=setTimeout(()=>S.view==='write'&&draw(),260)},
@@ -264,7 +264,11 @@ const A={
   S.view=any?'history':'write';draw(1);if(!any)toast('作品还在，随时可以再发');else if(kept)toast('发布时你又改过，改的那份还在草稿箱')},
  async again(d){const x=S.hist[d.i],rest=x.r.filter(r=>r.s!=='done'),w=structuredClone(x.w);if(!w.exs){w.exs={dy:w.ex||{}};w.r0='orig'}delete w.ex;for(const e of Object.values(w.exs))delete e.when;
   w.media=await api.live(w.media.map(o=>typeof o==='string'?{path:o,kind:w.kind}:o));w.cover=w.cover?(await api.live([w.cover]))[0]:null;put(w);S.name='';
-  if(rest.length)K.forEach(k=>S.on[k]=rest.some(r=>r.k===k));go('write');toast(S.media.some(o=>o.gone)?'有的图片或视频已经不在原来的位置，请重新加':rest.length?'已选好没发的平台':'已放回来，改一改再发')},
+  const lost=[],vague=[];if(rest.length)for(const k of K){const l=rest.filter(r=>r.k===k),a=accs(k);S.on[k]=l.length>0;if(!l.length)continue;
+   // 只勾没发成的那几个号。号已经移除的不拿别的号顶替，这个平台先不选；很早的记录没记是哪个号，说一声
+   const hit=a.filter(x=>l.some(r=>r.acc===x.id));if(hit.length){a.forEach(x=>S.accOn[x.id]=hit.includes(x));if(l.some(r=>r.acc&&!a.some(x=>x.id===r.acc)))lost.push(k)}
+   else if(l.every(r=>!r.acc)){if(a.length>1)vague.push(k)}else{S.on[k]=false;a.forEach(x=>S.accOn[x.id]=false);lost.push(k)}}
+  const nm=l=>l.map(k=>P[k].n).join('、');go('write');toast(S.media.some(o=>o.gone)?'有的图片或视频已经不在原来的位置，请重新加':lost.length?`${nm(lost)}有没发成的号已经移除了，要用别的号发，就自己选`:vague.length?`${nm(vague)}当时没记是哪个号，看一下选的号对不对`:rest.length?'已选好没发的平台和账号':'已放回来，改一改再发')},
  login(d){$('#login').hidden=false;$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>登录${P[d.k].n}：在下面的页面里扫码。软件看不到你的密码。</p><button class="sec" data-a="logindone">我登录好了</button><button class="txt" data-a="logincancel">取消</button></div><div class="hole" id="lhole"><p class="empty">页面正在打开</p></div>`;api.login(d.k,d.id).then(sync)},
  logindone(){api.loginDone()},logincancel(){api.loginCancel();closeLogin()},
  async delacc(d){await api.removeAccount(d.id)},about(){api.about()},
@@ -297,10 +301,10 @@ document.addEventListener('drop',async e=>{e.preventDefault();mark0();const dk=e
 api.on('jobs',l=>{if(!S.jobs.length&&!l.length)return;const was=J()?.s;S.jobs=l.map(j=>({...j,clicked:S.jobs.find(x=>x.id===j.id)?.clicked}));if(!S.jobs.length)return;logJobs();if(!J())S.job=l[0].id;const now=J().s;if(was!==now&&now==='done'){toast(P[J().k].n+'已提交');next()}if(S.view==='publish')draw()});
 api.on('accounts',l=>{const old=S.acc.map(a=>a.id);S.acc=l;l.forEach(a=>{if(old.length+1&&!old.includes(a.id)&&S.ready){S.on[a.k]=true}});if(S.ready&&$('#login').hidden)draw()});
 api.on('fails',l=>{S.fails=l;if(S.ready&&S.view==='accounts'&&$('#login').hidden)draw()});
-api.on('flush',()=>save(1));
+api.on('flush',()=>{try{save(1)}finally{api.flushed()}});
 api.on('unsaved',l=>{const was=SV.un.length;SV.un=l;if(!S.ready)return;alarmUp();if(was&&!l.length)toast('已经存上了')});
 api.on('update',d=>{Object.assign(UP,d);if(!$('#up').hidden)$('#up').innerHTML=`<div class="box">${upBox()}</div>`;if(S.ready){$('#nav .foot')?.remove();$('#nav').insertAdjacentHTML('beforeend',upNav())}});
-api.on('login',d=>{if(d.hop){closeLogin();S.on[d.k]=true;toast(P[d.k].n+'不认软件里的窗口，发布时会打开专用 Edge 窗口，在那里登录');return}if(!d.ok){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>扫码后${P[d.k].n}没留住登录，先别再扫，免得账号被限制。把出错信息发给开发者。</p><button class="sec" data-a="diaglogin">复制出错信息</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>先停一下，别再扫码</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}closeLogin();toast(P[d.k].n+'登录好了')});
+api.on('login',d=>{if(d.hop){closeLogin();S.on[d.k]=true;toast(P[d.k].n+'不认软件里的窗口，发布时会打开专用 Edge 窗口，在那里登录');return}if(d.lost){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>${d.lost==='crash'?P[d.k].n+'的登录页自己崩掉了。':P[d.k].n+'的登录页没打开，检查一下网络'+(d.k==='x'?'，X 可能要开代理':'')+'。'}</p><button class="sec" data-a="login" data-k="${d.k}" data-id="${E(d.id)}">再试一次</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>页面没打开</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}if(!d.ok){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>扫码后${P[d.k].n}没留住登录，先别再扫，免得账号被限制。把出错信息发给开发者。</p><button class="sec" data-a="diaglogin">复制出错信息</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>先停一下，别再扫码</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}closeLogin();toast(P[d.k].n+'登录好了')});
 api.load().then(d=>{S.acc=d.accounts;S.hist=d.history;S.fails=d.fails;S.ver=d.version;Object.assign(UP,d.update);SV.un=d.unsaved;SV.br=d.broken;S.drafts=d.drafts;const p=d.prefs||{};S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);
  if(d.draft)put(d.draft);const o=p.on?p:d.draft?.on?d.draft:null;if(o){S.on=o.on;S.accOn=o.accOn||{}}else d.accounts.forEach(a=>{if(!a.ext)S.on[a.k]=true});S.ready=1;S.view='write';draw(1)});
 }

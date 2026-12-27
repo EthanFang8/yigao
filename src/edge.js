@@ -88,8 +88,8 @@ class Edge {
   // 让它正常关，登录才会存好
   close() { return this.shut ||= this.stop().finally(() => { this.shut = null; }); }
   async stop() {
-    const p = this.proc; if (!p) return;
-    this.send('Browser.close').catch(() => {}); await left(p, 3000); if (this.proc === p) { try { p.kill(); } catch {} await left(p, 2000); }
+    const p = this.last, on = () => p.exitCode === null && p.signalCode === null; if (!p || !on()) return; // 管道断了、程序还没退的也算没关掉，不然它会一直占着资料夹
+    this.send('Browser.close').catch(() => {}); await left(p, 3000); if (on()) { try { p.kill(); } catch {} await left(p, 2000); }
   }
 }
 module.exports = { Edge, find };

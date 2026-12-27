@@ -9,6 +9,9 @@ const norm=s=>String(s||'').replace(/\\s+/g,'').trim();
 `;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// more：发完网址不变的平台，看页面上有没有出现「稿件投递成功」这类字
+const SEEN = `(more)=>{let n=more?deep('div,span,p,h1,h2,h3').filter(e=>!e.children.length&&vis(e)&&new RegExp(more).test(norm(e.textContent))).length:0;const m=deep('[class*="toast"],[class*="message"],[class*="notice"],[class*="Toast"],[class*="dialog"],[class*="modal"]').filter(vis).map(e=>norm(e.innerText)).join('|');return n+(m.match(/发布成功|发表成功|提交成功|已发表|投递成功|投稿成功/g)||[]).length}`;
+
 class Stop extends Error {}
 class Relogin extends Stop {} // 填到一半被平台退回登录页
 class Hung extends Error {} // 页面卡死了，等不到回答
@@ -18,14 +21,14 @@ const LIMIT = 40000;
 const limit = (p, ms, why) => { let t; return Promise.race([p, new Promise((_ok, no) => { t = setTimeout(() => no(new Hung(why)), ms); })]).finally(() => clearTimeout(t)); };
 
 class Driver {
-  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false, ms = LIMIT }) {
-    this.wc = wc; this.ms = ms; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
+  constructor(wc, { onState, onStep = () => {}, buttons = [], isLogin = () => false, here = () => true, done = '', ms = LIMIT }) {
+    this.wc = wc; this.here = here; this.done = done; this.ms = ms; this.isLogin = isLogin; this.onStep = onStep; this.onState = onState; this.buttons = buttons; this.dead = false; this.stepName = ''; this.miss = [];
     wc.once('destroyed', () => { this.dead = true; });
   }
   async open() {
     const g = this.wc.debugger;
     if (!g.isAttached()) g.attach('1.3');
-    g.on('message', (_e, m, p) => { if (m === 'Runtime.bindingCalled' && p.name === 'yigaoSubmit') this.onState('clicked'); });
+    g.on('message', (_e, m, p) => { if (m === 'Runtime.bindingCalled' && p.name === 'yigaoSubmit') this.onState('clicked', Number(p.payload) || 0); });
     await this.cmd('Page.enable'); await this.cmd('Runtime.enable');
     await this.cmd('Emulation.setFocusEmulationEnabled', { enabled: true });
     await this.cmd('Runtime.addBinding', { name: 'yigaoSubmit', executionContextName: WORLD });
@@ -33,6 +36,8 @@ class Driver {
   close() { this.dead = true; try { this.wc.debugger.detach(); } catch {} }
   cmd(m, p) {
     if (this.dead || this.wc.isDestroyed()) throw new Stop('页面关了');
+    // 只在这个平台自己的网页里填
+    if (['DOM.setFileInputFiles', 'Input.insertText'].includes(m) && !this.here()) throw new Error('网页跑到别的网站去了');
     return limit(this.wc.debugger.sendCommand(m, p), this.ms, '页面太久没有反应');
   }
   async ctx() {
@@ -252,23 +257,23 @@ class Driver {
   // 有的页面放文件的框不吃直接塞的文件：点一下上传区，用页面自己弹出的选择框来放
   async filesByClick(css, files) {
     const o = await this.find(css, 5000); if (!o) throw new Error('没找到上传的地方');
-    const g = this.wc.debugger; let on, t; const got = new Promise((ok, no) => { on = (_e, m, p) => { if (m === 'Page.fileChooserOpened') ok(p.backendNodeId); }; g.on('message', on); t = setTimeout(() => no(new Error('选择框没打开')), 8000); });
-    await this.cmd('Page.setInterceptFileChooserDialog', { enabled: true });
+    const g = this.wc.debugger; let on, t; await this.cmd('Page.setInterceptFileChooserDialog', { enabled: true });
     try {
+      const got = new Promise((ok, no) => { on = (_e, m, p) => { if (m === 'Page.fileChooserOpened') ok(p.backendNodeId); }; g.on('message', on); t = setTimeout(() => no(new Error('选择框没打开')), 8000); }); got.catch(() => {});
       const [x, y] = await this.on(o, 'function(){this.scrollIntoView({block:"center"});const r=this.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}');
       for (const type of ['mousePressed', 'mouseReleased']) await this.cmd('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       const backendNodeId = await got; await this.cmd('DOM.enable'); await this.cmd('DOM.setFileInputFiles', { backendNodeId, files });
-    } finally { clearTimeout(t); got.catch(() => {}); g.off('message', on); await this.cmd('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {}); }
+    } finally { clearTimeout(t); if (on) g.off('message', on); await (async () => this.cmd('Page.setInterceptFileChooserDialog', { enabled: false }))().catch(() => {}); }
   }
-  // 只听用户自己有没有点「发布」，不拦、不代点
+  // 只听用户自己有没有点「发布」，不拦、不代点。顺便数一下点之前页面上已经有几处「发布成功」，平台回得再快也分得清新旧
   watch() {
-    return this.run(`(labels)=>{if(self.__yg)return 1;self.__yg=1;document.addEventListener('click',e=>{if(!e.isTrusted)return;for(const n of e.composedPath().slice(0,6)){if(n.nodeType===1&&labels.includes(norm(n.textContent))){yigaoSubmit('1');break}}},true);return 1}`, [this.buttons]).catch(() => {});
+    return this.run(`(labels,more)=>{const seen=${SEEN};if(self.__yg)return 1;self.__yg=1;document.addEventListener('click',e=>{if(!e.isTrusted)return;for(const n of e.composedPath().slice(0,6)){if(n.nodeType===1&&labels.includes(norm(n.textContent))){yigaoSubmit(String(seen(more)));break}}},true);return 1}`, [this.buttons, this.done]).catch(() => {});
   }
   // 出错时给用户复制用：只列页面上的输入框和按钮长什么样，不带内容、账号和登录信息
   look() {
-    return this.run(`()=>({地址:location.origin+location.pathname,上传框:deep('input[type=file]').map(e=>[e.accept,e.multiple,e.name,e.className].join(' | ')).slice(0,12),输入框:deep('input:not([type=file]),textarea,[contenteditable]').filter(vis).map(e=>[e.tagName,e.placeholder||e.getAttribute('placeholder')||e.dataset.placeholder||'',e.id,e.className].join(' | ')).slice(0,20),按钮:deep('button,[role=button],[role=tab]').filter(vis).map(e=>norm(e.textContent).slice(0,8)).slice(0,40)})`).catch(() => ({}));
+    return this.run(`()=>({地址:location.origin+location.pathname,上传框:deep('input[type=file]').map(e=>[e.accept,e.multiple,e.name,e.className].join(' | ')).slice(0,12),输入框:deep('input:not([type=file]),textarea,[contenteditable]').filter(vis).map(e=>[e.tagName,e.placeholder||e.getAttribute('placeholder')||e.dataset.placeholder||'',e.id,e.className].join(' | ')).slice(0,20),按钮:deep('button,[role=button],[role=tab]').filter(vis).map(e=>norm(e.textContent)).map(t=>t.length<=8&&/发布|发表|投稿|发文|上传|选择|添加|更换|编辑|设置|裁剪|封面|图片|图文|图集|视频|定时|立即|声明|草稿|位置|音乐|预览|下一步|上一步|保存|完成|确定|确认|取消|关闭|同意|登录|重试|知道了/.test(t)?t:t&&'（别的字，'+t.length+'个）').slice(0,40)})`).catch(() => ({}));
   }
-  // more：发完网址不变的平台，看页面上有没有出现「稿件投递成功」这类字
-  toast(more = '') { return this.run(`(more)=>{if(more&&deep('div,span,p,h1,h2,h3').some(e=>!e.children.length&&vis(e)&&new RegExp(more).test(norm(e.textContent))))return true;const m=deep('[class*="toast"],[class*="message"],[class*="notice"],[class*="Toast"],[class*="dialog"],[class*="modal"]').filter(vis).map(e=>norm(e.innerText)).join('|');return /发布成功|发表成功|提交成功|已发表|投递成功|投稿成功/.test(m)}`, [more]).catch(() => false); }
+  // 数页面上有几处「发布成功」这类字
+  toast() { return this.run(SEEN, [this.done]).catch(() => 0); }
 }
 module.exports = { Driver, Stop, Relogin, Hung, limit, LIMIT, sleep };

@@ -1,0 +1,29 @@
+'use strict';
+// 「补发没发的」：同一平台有几个号时，只勾当时没发成的那个号，不能重发到发过的号；号不在了要说，不拿别的号顶替
+const path = require('path'), fs = require('fs'), os = require('os'), http = require('http'), assert = require('assert');
+const { _electron } = require(process.env.PW || 'playwright'); const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const srv = http.createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.setHeader('set-cookie', ['galaxy_creator_session_id_xhs=1; path=/', 'auth_token_x=1; path=/']); s.end('page'); }); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'yg-')), root = process.env.APP || path.join(__dirname, '..'), put = (n, v) => fs.writeFileSync(`${data}/${n}.json`, JSON.stringify(v)), J = n => JSON.parse(fs.readFileSync(`${data}/${n}.json`, 'utf8'));
+  const w = { kind: 'image', title: '很早发的', body: '正文', tags: [], over: {}, exs: {}, pm: {}, r0: '', media: [{ path: process.env.IMGS + '/1.png', name: '1.png', kind: 'image' }], cover: null };
+  put('accounts', [['a', '主号'], ['b', '账号 2'], ['c', '账号 3']].map(([id, name]) => ({ id, k: 'xhs', name, trust: true }))); put('history', [{ t: '很早发的', d: 1, thumb: '', r: [{ k: 'xhs', s: 'skip' }], w }, { t: '换过号的', d: 1, thumb: '', r: [{ k: 'xhs', acc: 'gone', s: 'skip' }], w: { ...w, title: '换过号的' } }]);
+  const env = { ...process.env, YIGAO_TEST: path.join(__dirname, 'patch.js'), YIGAO_ORIGIN: 'http://127.0.0.1:' + srv.address().port, YIGAO_DATA: data, YIGAO_EDGE: '' };
+  const a = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', '--no-proxy-server', root], env }), p = await a.firstWindow(); p.setDefaultTimeout(9000); p.on('pageerror', e => { console.log('界面报错', e.message); process.exitCode = 1; });
+  await a.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ filePaths: f }); }, [process.env.IMGS + '/1.png']);
+  const on = async () => (await p.getAttribute('.sw[data-k=xhs]', 'aria-checked')) === 'true' ? p.$$eval('[data-a=acc][data-k=xhs][aria-pressed=true]', l => l.map(e => e.dataset.id).join()) : '没选';
+  const choose = async want => { if ((await p.getAttribute('.sw[data-k=xhs]', 'aria-checked')) !== 'true') { await p.click('.sw[data-k=xhs]'); await p.waitForSelector('[data-a=acc][data-k=xhs]'); } for (const add of [true, false]) for (const id of ['a', 'b', 'c']) { const b = p.locator(`[data-a=acc][data-id=${id}]`); if (want.includes(id) === add && ((await b.getAttribute('aria-pressed')) === 'true') !== add) await b.click(); } assert.equal(await on(), want); };
+  const again = async t => { await p.click('nav [data-go=history]'); await p.locator('.hist', { hasText: t }).filter({ hasText: '已提交' }).or(p.locator('.hist', { hasText: t })).last().locator('[data-a=again]').click(); await p.waitForSelector('#title'); return p.textContent('#toast'); };
+  const jobs = () => a.evaluate(() => global.__t.jobs.map(j => j.a.id).join()), one = async (name, f) => { try { await f(); console.log('✓', name); } catch (e) { console.log('失败', name, e.message.split('\n')[0]); process.exitCode = 1; } };
+  const send = async (t, who) => { await p.click('nav [data-go=write]'); if (await p.locator('.top [data-a=fresh]').count()) await p.click('.top [data-a=fresh]'); await p.click('[data-a=pick]'); await p.fill('#title', t); await p.fill('#body', '正文'); await choose(who); await p.click('.go[data-go=tune]'); await p.click('[data-a=start]'); await p.waitForFunction(n => document.querySelectorAll('.st.ready').length === n, who.split(',').length); };
+  const mark = async (i, s) => { await p.click(`.jobs button:nth-child(${i})`); await p.click(`.strip [data-s=${s}]`); }, end = async () => { await p.click('[data-a=finish]'); await p.waitForSelector('.jobs', { state: 'detached' }); };
+  await p.waitForSelector('h1');
+  await one('两个号一个发成、一个没发成：只补没发成的那个', async () => { await send('甲', 'a,b'); assert.equal(await jobs(), 'a,b'); await mark(1, 'done'); await mark(2, 'skip'); await end(); assert.deepEqual(J('history')[0].r.map(r => [r.acc, r.s]), [['a', 'done'], ['b', 'skip']]);
+    await again('甲'); assert.equal(await on(), 'b'); await p.click('.go[data-go=tune]'); await p.click('[data-a=start]'); await p.waitForSelector('.st.ready'); assert.equal(await jobs(), 'b'); await mark(1, 'skip'); await end().catch(() => {}); });
+  await one('之后改成只勾发过的号，再补发也不会发到它', async () => { await p.click('nav [data-go=write]'); await choose('a'); await again('甲'); assert.equal(await on(), 'b'); });
+  await one('没发成的有两个号：两个都补', async () => { await send('乙', 'a,b,c'); await mark(1, 'skip'); await mark(2, 'done'); await mark(3, 'skip'); await end(); await p.click('nav [data-go=write]'); await choose('b'); await again('乙'); assert.equal(await on(), 'a,c'); });
+  await one('没发成的号已经移除：不拿别的号顶替，说清楚', async () => { assert.match(await again('换过号的'), /已经移除/); assert.equal(await on(), '没选'); });
+  await one('两个没发成，移除了一个：补剩下的，也说一声', async () => { await p.click('nav [data-go=accounts]'); await p.click('[data-a=delacc][data-id=c]'); await p.waitForSelector('[data-a=delacc][data-id=c]', { state: 'detached' }); assert.match(await again('乙'), /已经移除/); assert.equal(await on(), 'a'); });
+  await one('很早的记录没记是哪个号：提醒自己看一下', async () => { assert.match(await again('很早发的'), /没记是哪个号/); assert.notEqual(await on(), '没选'); });
+  await one('移除过账号再加，不会重名', async () => { await p.click('nav [data-go=accounts]'); await p.click('[data-a=delacc][data-id=a]'); await p.waitForSelector('[data-a=delacc][data-id=a]', { state: 'detached' }); await p.click('[data-a=login][data-k=xhs]'); await p.waitForSelector('#login', { state: 'hidden', timeout: 15000 }); await sleep(300); const l = J('accounts').map(x => x.name); assert.equal(new Set(l).size, l.length, l.join()); });
+  console.log(process.exitCode ? '补发没通过' : '补发全部通过'); await p.screenshot({ path: `${process.env.SHOTS || '/tmp'}/r-again.png` }).catch(() => {}); await a.close().catch(() => {}); process.exit();
+})();

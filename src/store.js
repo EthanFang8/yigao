@@ -32,6 +32,7 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
     while (r.err && locked(n, r.err)) r = look(file(n), n);
     if (r.v !== undefined) { good[n] = true; if (!fs.existsSync(file(n) + '.bak')) try { fs.copyFileSync(file(n), file(n) + '.bak'); } catch {} return r.v; } // 刚从旧版升上来，马上留一份
     if (r.gone) { // 换文件的当口断了电：新的已经写全就用新的，不然用上一份
+      const t = look(file(n) + '.tmp', n); if (t.v !== undefined) try { fs.renameSync(file(n) + '.tmp', file(n)); good[n] = true; return t.v; } catch {} // 直接换个名字就好，重写一遍反而可能写坏
       for (const x of ['.tmp', '.bak']) { const b = look(file(n) + x, n); if (b.v !== undefined) { write(n, b.v); return b.v; } }
       good[n] = true; return d;
     }
