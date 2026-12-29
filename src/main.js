@@ -61,7 +61,7 @@ const logged = async a => !!a.trust || P[a.k].loggedIn(await cookiesOf(a));
 // 在专用 Edge 窗口里发的账号。win 是窗口的名字，一个窗口一份自己的登录：每个号只用自己的窗口，不能共用，不然会发错号
 // 这个网址是不是这个平台自己的
 const onSite = (u, k) => { try { const h = new URL(u); return (h.protocol === 'https:' || !!TEST) && [P[k].host, P[k].host2].some(d => d && (h.hostname === d || h.hostname.endsWith('.' + d))); } catch { return false; } };
-const inEdge = (a, win = a.win || `${a.k}-${a.id}`) => ({ id: a.id, k: a.k, name: a.name, ext: true, ok: true, win, edge: edgeOk(a.k), has: fs.existsSync(edgeDir(win)) });
+const inEdge = (a, win = a.win || `${a.k}-${a.id}`) => ({ id: a.id, k: a.k, name: a.name, ext: true, ok: true, win, edge: edgeOk(a.k), more: !!P[a.k].edgeAlso && edgeOk(a.k), has: fs.existsSync(edgeDir(win)) });
 // 在电脑浏览器里发的平台不用在软件里登录，给界面一个现成的「账号」
 const extAcc = k => inEdge({ id: 'ext-' + k, k, name: '电脑浏览器' }, k);
 // B站这类先在软件里登录的，换到专用窗口后，账号还是原来那几个。一个都没有时才用现成的
@@ -76,6 +76,11 @@ const edgeExe = () => findEdge(app.isPackaged ? '' : process.env.YIGAO_EDGE);
 const edgeOk = k => modes.off[k] !== app.getVersion() && !!edgeExe();
 const closeEdges = () => Promise.all(Object.values(edges).map(e => e.close()));
 const extAll = () => Object.keys(P).filter(isExt).flatMap(extAccs);
+// 现成的那个「账号」有了真的一行，它的稳妥模式和记录跟着过去
+function inherit(old, l) {
+  if (prefs.safe?.[old] && l.length) { prefs.safe = { ...prefs.safe, ...Object.fromEntries(l.map(a => [a.id, true])) }; write('prefs', prefs); }
+  if (l.length === 1) { let n = 0; for (const h of history) for (const r of h.r || []) if (r.acc === old) { r.acc = l[0].id; n++; } if (n) write('history', history); }
+}
 const accOf = id => extAll().find(a => a.id === id) || accounts.find(a => a.id === id);
 /* 0.2.3 以前，一个平台的几个号共用一个专用窗口。只有一个号的，那个窗口就是它的，接着用，不用再扫码；
    有几个号的，分不清里面登录的是谁，不猜，各自在自己的窗口里扫一次。每个平台只看一次。 */
@@ -83,9 +88,7 @@ function splitEdges() {
   for (const k of Object.keys(P).filter(k => P[k].edgeAlso && modes.use[k] && !modes.own[k])) {
     const l = accounts.filter(a => a.k === k), old = 'ext-' + k; modes.own[k] = true;
     if (l.length === 1 && fs.existsSync(edgeDir(k)) && !fs.existsSync(edgeDir(`${k}-${l[0].id}`))) l[0].win = k;
-    if (prefs.safe?.[old] && l.length) { prefs.safe = { ...prefs.safe, ...Object.fromEntries(l.map(a => [a.id, true])) }; write('prefs', prefs); }
-    if (l.length === 1) { let n = 0; for (const h of history) for (const r of h.r || []) if (r.acc === old) { r.acc = l[0].id; n++; } if (n) write('history', history); }
-    write('accounts', accounts); saveModes();
+    inherit(old, l); write('accounts', accounts); saveModes();
   }
 }
 // 平台不认软件里的窗口：以后这个平台都在专用窗口里发
@@ -171,7 +174,7 @@ const sid = async a => (await cookiesOf(a)).filter(c => c.name === 'sessionid').
 const proven = async a => !P[a.k].edgeAlso || !!a.ext || P[a.k].loggedIn(await cookiesOf(a));
 /* 等登录有结果。in：真的登录好了；back：登录好了又被平台退回登录页；gone：不用等了。
    视频号、小红书看有没有稳稳停在后台页面里，视频号还要问过平台；别的平台看登录记录。 */
-async function waitLogin(a, wc, stop, forced = () => false, log = []) {
+async function waitLogin(a, wc, stop, forced = () => false, log = [], fresh = false) { // fresh：全新的专用窗口，看不到登录记录，要先到过登录页再进后台才算
   const p = P[a.k]; let ok = 0, phase = 0, out = 0, idle = 0, again = 0, asked = p.auth ? await sid(a) : ''; // 1 到过登录页，2 之后进过后台，3 又被退回登录页
   const see = () => { const u = wc.getURL(); if (p.loginUrl.test(u)) phase = phase >= 2 ? 3 : 1; else if (phase && p.inside?.test(u)) phase = 2; };
   const home = async () => { again++; ok = out = idle = 0; phase = 1; await limit(wc.loadURL(P[a.k].home), MAX).catch(() => {}); };
@@ -190,7 +193,7 @@ async function waitLogin(a, wc, stop, forced = () => false, log = []) {
       out = 0;
       // 扫完码页面没动，但平台已经给了新的登录：问一下，有效就带进后台
       if (p.auth && atLogin && ++idle >= 8 && again < 2) { idle = 0; const now = await sid(a); if (now && now !== asked) { asked = now; if (await check(a, wc, log) === 'ok' && !stop() && p.loginUrl.test(wc.getURL())) await home(); } continue; }
-      const good = !atLogin && (p.inside ? p.inside.test(u) && !wc.isLoadingMainFrame() && await proven(a) : await logged(a));
+      const good = !atLogin && (p.inside ? p.inside.test(u) && !wc.isLoadingMainFrame() && (!fresh || phase === 2) && await proven(a) : await logged(a));
       ok = good ? ok + 1 : 0; if (ok < (p.inside ? 4 : 3)) continue;
       if (!p.auth || await check(a, wc, log) !== 'bad') return 'in';
       if (ok >= 8 && phase === 2) return 'back'; // 没到过登录页的，多半是页面还没来得及跳，接着等
@@ -336,7 +339,7 @@ const H = {
   },
   addPaths: (_e, ps) => ps.map(String).map(addMedia).filter(Boolean),
   async login(_e, k, id) {
-    if (!P[k] || isExt(k)) return; H.loginCancel();
+    if (!P[k]) return; if (isExt(k)) return id ? undefined : H.edgeLogin(k); H.loginCancel();
     const old = accounts.find(a => a.id === id), a = old || { id: crypto.randomUUID(), k, name: '' };
     delete a.trust; delete a.host; if (old) await wipe(a);
     const me = login = { a, old: !!old, view: makeView(a) }; active = me.view; place(); me.trail = trail(me.view.webContents);
@@ -354,13 +357,43 @@ const H = {
         send('login', { ok: false, k: a.k }); }
     })();
   },
+  // 平台换到专用窗口以后加新号：给它开一个自己的窗口，在里面扫码。没加成就整个清掉，不留半个号
+  async edgeLogin(k) {
+    if (!P[k].edgeAlso || !edgeOk(k)) return; H.loginCancel();
+    const a = { id: crypto.randomUUID(), k, name: '' }, x = inEdge(a), win = x.win, me = login = { a, old: false, win, trail: [] };
+    modes.del.push(win); saveModes(); // 先记着要删，加成了再划掉。中途关软件或断电，下次打开也会清
+    const edge = me.edge = edges[win] = new Edge(edgeExe(), edgeDir(win)), off = () => login !== me || me.lost;
+    const lost = why => { if (off()) return; me.lost = true; edge.close(); send('login', { ok: false, lost: why, k, id: '' }); };
+    (async () => {
+      let wc; try { wc = await edge.open(); } catch { return lost('edge'); } if (off()) return edge.close();
+      me.tab = wc; me.trail = trail(wc); let went = false, seen = false;
+      const see = () => { went = true; if (P[k].loginUrl.test(wc.getURL())) seen = true; }; wc.on('did-navigate', see); wc.on('did-navigate-in-page', see);
+      // 登录好了、已经进了后台，用户自己把窗口关掉，也算加上
+      wc.once('destroyed', () => { if (off()) return; if (seen && P[k].inside.test(wc.getURL())) H.loginDone(); else lost('closed'); });
+      limit(wc.loadURL(P[k].home), MAX).catch(e => { if (!went && (e instanceof Hung || /^ERR_/.test(e.code || '') && e.code !== 'ERR_ABORTED')) lost('net'); });
+      const r = await waitLogin(x, wc, () => off() || wc.isDestroyed(), undefined, me.trail, true); if (off()) return;
+      if (r === 'in') return H.loginDone();
+      if (r === 'back') { me.diag = await loginDiag(x, me.trail, '在专用窗口里加号，扫码登录后平台又退回登录页'); saveFail(failKey(a, false), me.diag); if (off()) return; edge.close(); me.lost = true; send('login', { ok: false, k }); }
+    })();
+  },
   async loginDone(e) {
-    if (!login) return; if (e && !await logged(login.a)) login.a.trust = true; const { a, old, view } = login; login = null;
+    if (!login) return;
+    if (login.win) { // 专用窗口里的新号
+      if (!login.tab || login.lost) return; const { a, win, edge } = login, k = a.k, old = 'ext-' + k; login = null;
+      // 一直用的是现成的那个（窗口里登录过，或者开了稳妥模式）：先给它一行，不然加了新号它就没了
+      if (!accounts.some(x => x.k === k) && (fs.existsSync(edgeDir(k)) || prefs.safe?.[old])) {
+        const was = { id: crypto.randomUUID(), k, name: '', trust: true, win: k }; addAcc(was); inherit(old, [was]); saveFail(old);
+        for (const j of jobs) if (j.a.id === old) j.a = inEdge(was); pushJobs();
+      }
+      a.trust = true; addAcc(a); write('accounts', accounts); keepEdge(win); saveFail(failKey(a, false));
+      await edge.close(); send('login', { ok: true, k, id: a.id, history }); return pushAccounts(); // 正常关掉，登录才会存好
+    } if (e && !await logged(login.a)) login.a.trust = true; const { a, old, view } = login; login = null;
     if (!old) { addAcc(a); saveFail(failKey(a, false)); } saveFail(failKey(a));
     delete a.expired; await session.fromPartition(part(a)).cookies.flushStore(); drop(view); send('login', { ok: true, k: a.k, id: a.id }); await pushAccounts();
   },
   async loginCancel() {
-    if (!login) return; const { a, old, view, trail: l, diag } = login; login = null; drop(view);
+    if (!login) return; const { a, old, view, trail: l, diag, win } = login; login = null; drop(view);
+    if (win) { if (!diag && l.length) saveFail(failKey(a, old), await loginDiag({ ...a, ext: true }, l, '关掉登录窗口时还没登录上')); return rmEdge(win); }
     if (!diag && P[a.k].inside) saveFail(failKey(a, old), await loginDiag(a, l, '关掉登录窗口时还没登录上')); if (!old) session.fromPartition(part(a)).clearStorageData();
   },
   async setSafe(_e, id, on) { prefs.safe = { ...prefs.safe, [id]: !!on }; write('prefs', prefs); send('accounts', await accountList()); },
@@ -384,7 +417,7 @@ const H = {
   force(_e, id) { const j = jobs.find(j => j.id === id); if (j) j.force = true; },
   // 用电脑自己的浏览器打开同一个发布页，剩下的由用户在那边做
   outside(_e, id) { const j = jobs.find(j => j.id === id); if (!j) return; const u = pageOf(j.a, j.w); j.run++; if (j.a.ext) { if (j.tab) edges[j.a.win]?.close(); j.tab = null; j.manual = true; } j.out = true; j.d?.close(); drop(j.view); j.s = 'ready'; j.msg = ''; pushJobs(); return shell.openExternal(u); },
-  async front(_e, id) { const t = jobs.find(j => j.id === id)?.tab; try { await t.front(); return true; } catch { return false; } },
+  async front(_e, id) { const t = id === 'login' ? login?.tab : jobs.find(j => j.id === id)?.tab; try { await t.front(); return true; } catch { return false; } },
   async edgeForget(_e, id) {
     const a = accOf(id), k = a?.k; if (!a?.ext) return; const who = extAccs(k).length > 1 ? `「${a.name}」` : '';
     const r = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'question', message: `清除${P[k].name}${who}专用窗口的登录？`, detail: `只清一稿自己的专用窗口，不影响你平时的 Edge 和平台上的账号。下次发${P[k].name}${who}要重新扫码。`, buttons: ['取消', '清除'], defaultId: 0, cancelId: 0, noLink: true });

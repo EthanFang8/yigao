@@ -84,7 +84,7 @@ const PAGE = {
     await only(['bili']); await p.selectOption('#x-zone', '科技数码'); await p.click('[data-a=from][data-v=自制]');
     // 平台把软件里的窗口退回登录页：换到专用 Edge 窗口，再扫一次，以后都在那边
     kick = true; scans = 0; await p.click('[data-a=start]'); await is('bili', /^login\|\|/); global.edgeOn = false; await tap('bili'); await is('bili', /^login\|窗口/, 30000); await shot('hop'); assert(/再扫这一次/.test(await p.textContent('.strip'))); global.edgeOn = true; await tap('bili'); await is('bili', /^ready\|窗口/, 60000); assert.equal(scans, 2); assert.equal((await js('bili', 'val()')).zone, '科技数码'); await off(); await sleep(500);
-    await only(['bili']); await p.click('[data-a=start]'); await is('bili', /^ready\|窗口/, 60000); assert.equal(scans, 2, '第二次不用再扫'); await off(); await p.click('nav [data-go=accounts]'); await sleep(200); assert(/发布时在专用 Edge 窗口登录/.test(await p.textContent('.pl li:last-child'))); console.log('5 B站不认软件里的窗口时，自动换专用 Edge，只多扫一次\nB站换窗口通过');
+    await only(['bili']); await p.click('[data-a=start]'); await is('bili', /^ready\|窗口/, 60000); assert.equal(scans, 2, '第二次不用再扫'); await off(); await p.click('nav [data-go=accounts]'); await sleep(200); assert(/在专用 Edge 窗口里登录.*加账号/.test(await p.textContent('.pl li:last-child'))); console.log('5 B站不认软件里的窗口时，自动换专用 Edge，只多扫一次\nB站换窗口通过');
     }
   } catch (e) { console.log('失败', e.message); await shot('fail').catch(() => {}); process.exitCode = 1; }
   await a.close().catch(() => {}); process.exit();
