@@ -18,7 +18,19 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'yigao-media', privileges: { sta
 const NAMES = { drafts: '草稿', accounts: '账号列表', history: '发过的记录', prefs: '设置' };
 const store = require('./store')({
   dir: () => app.getPath('userData'), onChange: l => send('unsaved', l.filter(x => NAMES[x.n])),
-  locked: n => !!NAMES[n] && (TEST ? !!TEST.locked?.(n) : dialog.showMessageBoxSync({ type: 'warning', title: '一稿', message: `${NAMES[n]}的文件现在打不开`, detail: '可能正被杀毒、同步或备份软件占着。等几秒再试一次就好。\n先打开软件的话，这一项会暂时用上一次的备份，或者是空的。原来的文件会留着，不会被盖掉。', buttons: ['再试一次', '先打开软件'], defaultId: 0, cancelId: 1, noLink: true }) === 0)
+  locked: n => !!NAMES[n] && (TEST ? !!TEST.locked?.(n) : dialog.showMessageBoxSync({ type: 'warning', title: '一稿', message: `${NAMES[n]}的文件现在打不开`, detail: '可能正被杀毒、同步或备份软件占着。等几秒再试一次就好。\n先打开软件的话，这一项会暂时用上一次的备份，或者是空的。最新那份不会动，等它松开，一稿会自动换回来，你中间改的也会留着。', buttons: ['再试一次', '先打开软件'], defaultId: 0, cancelId: 1, noLink: true }) === 0),
+  // 占着的松开了：先让界面把刚打的字存好，再合到一起，再叫界面换上
+  onFree: async () => {
+    if (win) await flushUi(); const cur = prefs.cur, l = store.settle(), at = id => drafts.find(d => d.id === id); if (!l.length) return;
+    if (l.some(x => NAMES[x.n])) send('swap', { l: l.filter(x => NAMES[x.n]), history, prefs, drafts, draft: openDraft(at(cur) || at(prefs.cur)), busy: store.busy().filter(x => NAMES[x.n]) });
+    send('accounts', await accountList()); send('fails', Object.keys(fails));
+  },
+  now: n => ({ accounts, history, prefs, drafts: { list: drafts }, 'login-fails': fails, edge: modes })[n],
+  swap(n, v) {
+    // 正在发布、正在登录的手里拿着账号那一行，所以改里面的内容，不换新的
+    if (n === 'accounts') accounts = v.map(x => { const o = accounts.find(a => a.id === x.id); if (!o) return x; for (const k of Object.keys(o)) if (!(k in x)) delete o[k]; return Object.assign(o, x); });
+    if (n === 'history') history = v; if (n === 'prefs') prefs = v; if (n === 'drafts') drafts = v.list; if (n === 'login-fails') fails = v; if (n === 'edge') modes = tidyModes(v);
+  }
 });
 const { file, read, write } = store;
 let accounts = [], history = [], fails = {}, drafts = [], prefs = {}, win, up;
@@ -71,7 +83,8 @@ const extAccs = k => { const l = accounts.filter(a => a.k === k && P[k].edgeAlso
 // who：哪个专用窗口里登录的是哪个号，只记平台给的用户编号，用来认重复，不是登录信息
 let edges = {}, modes = { off: {}, use: {}, own: {}, del: [], who: {} };
 const saveModes = () => write('edge', modes);
-const loadModes = () => { const m = read('edge', {}); return { off: typeof m.off === 'string' ? { sph: m.off } : m.off || {}, use: m.use || {}, own: m.own || {}, del: m.del || [], who: m.who || {} }; };
+const tidyModes = m => ({ off: typeof m.off === 'string' ? { sph: m.off } : m.off || {}, use: m.use || {}, own: m.own || {}, del: m.del || [], who: m.who || {} });
+const loadModes = () => tidyModes(read('edge', {}));
 const edgeDir = win => path.join(app.getPath('userData'), win === 'sph' ? 'edge-window' : 'edge-window-' + win);
 const edgeExe = () => findEdge(app.isPackaged ? '' : process.env.YIGAO_EDGE);
 const edgeOk = k => modes.off[k] !== app.getVersion() && !!edgeExe();
@@ -337,12 +350,14 @@ let saved = () => {};
 const flushUi = () => new Promise(r => { saved = r; send('flush'); setTimeout(r, 2000); });
 const H = {
   async load() {
-    return { accounts: await accountList(), history, fails: Object.keys(fails), drafts, draft: openDraft(drafts.find(d => d.id === prefs.cur)), prefs, version: app.getVersion(), update: up.state(), unsaved: store.state().filter(x => NAMES[x.n]), broken: store.broken.filter(b => NAMES[b.n]).map(({ n, how }) => ({ n, how })) };
+    return { accounts: await accountList(), history, fails: Object.keys(fails), drafts, draft: openDraft(drafts.find(d => d.id === prefs.cur)), prefs, version: app.getVersion(), update: up.state(), unsaved: store.state().filter(x => NAMES[x.n]), busy: store.busy().filter(x => NAMES[x.n]), broken: store.broken.filter(b => NAMES[b.n]).map(({ n, how }) => ({ n, how })) };
   },
   upCheck: () => up.check(), upRun: () => up.run(),
   saveAgain: () => store.flush(), flushed: () => saved(),
   // 打开放着坏文件的文件夹，好让用户把它发给开发者
   showBroken() { const b = store.broken.find(b => NAMES[b.n] && fs.existsSync(b.file)); if (b) shell.showItemInFolder(b.file); else shell.openPath(app.getPath('userData')); },
+  // 被占着的最新那份在哪
+  showLatest() { const b = store.busy().find(b => NAMES[b.n]); if (b) shell.showItemInFolder(file(b.n)); },
   // 草稿：每份单独存。内容空的不留
   saveDraft(_e, d, cur) {
     if (cur !== undefined && prefs.cur !== cur) { prefs.cur = cur; write('prefs', prefs); }
@@ -468,7 +483,8 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   if (!first) return;
   accounts = read('accounts', []); history = read('history', []); fails = read('login-fails', {}); modes = loadModes(); prefs = read('prefs', {}); drafts = loadDrafts(); if (drafts.length) { saveDrafts(); if (!('cur' in prefs)) { prefs.cur = drafts[0].id; write('prefs', prefs); } }
-  splitEdges(); for (const w of [...modes.del]) try { fs.rmSync(edgeDir(w), { recursive: true, force: true }); keepEdge(w); } catch {}
+  // 账号或窗口的记录还占着时，手上的是旧的，照着它删会误删还在用的登录，留到下次
+  if (!store.busy().some(b => ['accounts', 'edge'].includes(b.n))) { splitEdges(); for (const w of [...modes.del]) try { fs.rmSync(edgeDir(w), { recursive: true, force: true }); keepEdge(w); } catch {} }
   try { fs.rmSync(cropDir(), { recursive: true, force: true }); } catch {}
   protocol.handle('yigao-media', r => serve(media.get(new URL(r.url).pathname.slice(1)), r.headers.get('range')));
   up = require('./update')({ send, test: TEST, busy: () => jobs.some(j => !['done', 'skip'].includes(j.s)),

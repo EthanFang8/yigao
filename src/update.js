@@ -18,18 +18,23 @@ module.exports = ({ send, busy, beforeInstall, test }) => {
   st.on = true;
   u.on('error', () => {}); // 各步骤自己处理
   u.on('download-progress', p => push({ pct: Math.floor(p.percent) }));
-  let working = false;
-  async function check(manual) {
-    if (working || ['down', 'ready'].includes(st.s)) return;
-    working = true; if (manual) push({ s: 'check', msg: '' });
+  let working = false, asked = false, now = null; // asked 用户点过，正等着结果；now 正在查的这一次
+  function check(manual) {
+    if (['down', 'ready'].includes(st.s) || working && !now) return;
+    if (manual) { asked = true; push({ s: 'check', msg: '' }); } // 后台正好在查，也马上说正在查，等同一次的结果，不再查一遍
+    return now ||= look().finally(() => { now = null; });
+  }
+  async function look() {
+    working = true;
     try {
       const r = await u.checkForUpdates();
       if (r?.isUpdateAvailable) push({ s: 'has', version: r.updateInfo.version, notes: notes(r.updateInfo.releaseNotes), msg: '' });
-      else push({ s: manual ? 'latest' : 'none' });
-    } catch { push(manual ? { s: 'none', msg: '没连上更新服务器，等会儿再试' } : { s: st.s === 'check' ? 'none' : st.s }); }
-    working = false;
+      else push({ s: asked ? 'latest' : 'none', msg: '' });
+    } catch { push(asked ? { s: 'none', msg: '没连上更新服务器，等会儿再试' } : { s: st.s === 'check' ? 'none' : st.s }); }
+    working = asked = false;
   }
   async function run() {
+    if (now) await now; // 后台正好在查，等它查完接着更新，不能点了没反应
     if (working || !st.version) return;
     if (busy()) return push({ msg: '还有作品没发完，先发完或收工再更新' });
     working = true;
@@ -44,6 +49,6 @@ module.exports = ({ send, busy, beforeInstall, test }) => {
     if (!await beforeInstall()) return push({ msg: '已下载好。草稿或账号还没存上，存好了再点一次就装' });
     u.quitAndInstall(true, true);
   }
-  const a = setTimeout(check, test ? 500 : 6000), b = setInterval(check, 6 * 3600e3);
+  const a = setTimeout(() => check(), test ? 500 : 6000), b = setInterval(() => check(), 6 * 3600e3);
   return { state: () => st, check: () => check(true), run, stop() { clearTimeout(a); clearInterval(b); } };
 };

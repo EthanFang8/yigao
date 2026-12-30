@@ -19,3 +19,10 @@ if (process.env.YIGAO_UPDATE) {
   exports.updateConfig = process.env.YIGAO_UPDATE;
   exports.updater = () => { const { NsisUpdater } = require('electron-updater'); const u = new NsisUpdater(); u.doInstall = o => { require('fs').writeFileSync(process.env.YIGAO_UPDATE + '.ran', JSON.stringify({ file: u.installerPath, o })); return true; }; return u; };
 }
+
+// 存档被别的软件占着：YIGAO_HOLD 这个文件里写着哪几样，就让那几样的读、写、改名都报「占用」；删掉它就是松开
+if (process.env.YIGAO_HOLD) {
+  const fs = require('fs'), path = require('path'), on = p => { let l; try { l = fs.__read(process.env.YIGAO_HOLD, 'utf8'); } catch { return; } const n = /^(.+)\.json$/.exec(path.basename(String(p)))?.[1]; if (n && l.split(',').includes(n)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); };
+  fs.__read = fs.readFileSync; fs.readFileSync = (p, ...a) => { on(p); return fs.__read(p, ...a); };
+  for (const f of ['renameSync', 'copyFileSync']) { const o = fs[f]; fs[f] = (a, b, ...x) => { on(a); on(b); return o(a, b, ...x); }; }
+}

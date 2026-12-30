@@ -23,11 +23,11 @@ function unit() { // 只测存档这一块，不开软件
   d = tmp(); f = d + '/accounts.json'; fs.writeFileSync(f, JSON.stringify(accs)); make(d).read('accounts', []); fs.writeFileSync(f, ''); assert.deepEqual(make(d).read('accounts', []), accs);
   // 第一次用，什么都没有
   s = make(tmp()); assert.deepEqual(s.read('accounts', []), []); assert.equal(s.broken.length, 0);
-  // 文件一直被占着：问了用户还是打不开，就不许盖掉；松开以后先挪走再写
+  // 文件一直被占着：问了用户还是打不开，最新那份就不许动，改的存到旁边；松开以后合到一起（更多的在 held.js）
   d = tmp(); f = d + '/accounts.json'; fs.writeFileSync(f, JSON.stringify(accs)); const R = fs.readFileSync, N = fs.renameSync, busy = p => { if (String(p) === f) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); }; let asked = 0;
   fs.readFileSync = (p, ...a) => { busy(p); return R(p, ...a); }; fs.renameSync = (a, b) => { busy(a); busy(b); return N(a, b); };
-  s = make(d, { locked: () => ++asked < 3 }); assert.deepEqual(s.read('accounts', []), []); assert.equal(asked, 3); assert.equal(s.write('accounts', [{ id: 'x' }]), false); fs.readFileSync = R; fs.renameSync = N; assert.deepEqual(J(f), accs, '占着的时候原来的不能动');
-  assert.equal(s.flush(), true); assert.deepEqual(J(d + '/' + brk(d, 'accounts')[0]), accs); assert.deepEqual(J(f), [{ id: 'x' }]);
+  s = make(d, { locked: () => ++asked < 3 }); assert.deepEqual(s.read('accounts', []), []); assert.equal(asked, 3); assert.equal(s.write('accounts', [{ id: 'x' }]), true); assert.deepEqual(s.settle(), []); fs.readFileSync = R; fs.renameSync = N; assert.deepEqual(J(f), accs, '占着的时候原来的不能动'); assert.deepEqual(J(d + '/accounts-wait.json').v, [{ id: 'x' }]);
+  assert.equal(s.settle()[0].how, 'ok'); assert.deepEqual(J(f), [...accs, { id: 'x' }]); assert.deepEqual(J(f + '.bak'), accs); assert.equal(brk(d, 'accounts').length, 0); assert(!fs.existsSync(d + '/accounts-wait.json')); fs.writeFileSync(f, '[{"id":"x"}]');
   // 占了一会儿就松开：不用问，照常读到
   let n = 0; fs.readFileSync = (p, ...a) => { if (String(p) === f && n++ < 4) busy(p); return R(p, ...a); }; s = make(d, { locked: () => assert.fail('不该问') }); assert.deepEqual(s.read('accounts', []), [{ id: 'x' }]); fs.readFileSync = R;
   console.log('1 文件坏了、被占着、断电，旧的都还在');

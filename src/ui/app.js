@@ -167,11 +167,12 @@ function draw(top){$('#app').classList.toggle('pubmode',S.view==='publish'&&S.jo
  const a=document.activeElement,f=a?.id,q=f&&a.selectionStart!=null?a.selectionStart:null,st=$('#main').scrollTop;$('#main').innerHTML=alarm()+V[S.view]();$('#main').classList.toggle('in',!!top);const n=f&&document.getElementById(f);if(n){n.focus();if(q!=null)try{n.setSelectionRange(q,q)}catch{}}
  $('#main').scrollTop=top?0:st;sync();save()}
 // 存不上、文件坏了，在每一页顶上说清楚，直到存好或用户点知道了
-const NM={drafts:'草稿',accounts:'账号列表',history:'发过的记录',prefs:'设置'},SV={un:[],br:[]},nm=l=>l.map(x=>NM[x.n]).join('、');
+const NM={drafts:'草稿',accounts:'账号列表',history:'发过的记录',prefs:'设置'},SV={un:[],br:[],bz:[]},nm=l=>l.map(x=>NM[x.n]).join('、');
 const WHY=l=>l.some(x=>x.code==='ENOSPC')?'硬盘满了，先清出一点空间':l.some(x=>['EPERM','EACCES','EBUSY','EROFS'].includes(x.code))?'文件可能被杀毒、同步或备份软件占着':'电脑没让写进去';
-const alarm=()=>{const bak=SV.br.filter(x=>x.how==='bak'),no=SV.br.filter(x=>x.how!=='bak');
+const alarm=()=>{const old=SV.bz.filter(x=>x.how==='bak'),nil=SV.bz.filter(x=>x.how!=='bak');const bak=SV.br.filter(x=>x.how==='bak'),no=SV.br.filter(x=>x.how!=='bak');
  return SV.un.length?`<div class="tip bad alarm" role="alert"><span><b>${nm(SV.un)}没存上。</b>${WHY(SV.un)}。一稿会一直自动再存，存好之前先别关软件。</span><button data-a="saveagain">再存一次</button></div>`
- :SV.br.length?`<div class="tip ${no.length?'bad':'warn'} alarm" role="alert"><span>${bak.length?`<b>${nm(bak)}的文件坏了，</b>已换回上一次存好的那份，最后改的一点可能不在。`:''}${no.length?`<b>${nm(no)}的文件坏了，</b>读不出来，也没有备份能用。坏的那份还留着，没有盖掉${no.some(x=>x.n==='accounts')?'。各平台要重新登录':''}。`:''}</span>${no.length?'<button data-a="showbroken">看坏的那份</button>':''}<button data-a="alarmok">知道了</button></div>`:''};
+ :SV.bz.length?`<div class="tip warn alarm" role="alert"><span><b>${nm(SV.bz)}的文件正被别的软件占着，</b>${old.length?`${nil.length?nm(old):''}先用了上一次的备份，最后改的可能看不到`:''}${old.length&&nil.length?'；':''}${nil.length?`${old.length?nm(nil):''}先空着`:''}。最新那份还在，没有动。等它松开会自动换回来，你现在改的也会留着${nil.some(x=>x.n==='accounts')?'，先别重新登录':''}。</span><button data-a="showlatest">看最新那份</button></div>`
+ :SV.br.length?`<div class="tip ${no.length?'bad':'warn'} alarm" role="alert"><span>${bak.length?`<b>${nm(bak)}的文件坏了，</b>已换回上一次存好的那份，最后改的一点可能不在。`:''}${no.length?`<b>${nm(no)}的文件坏了，</b>读不出来，也没有备份能用。坏的那份还留着，没有盖掉${no.some(x=>x.n==='accounts')?'。各平台要重新登录':''}。`:''}</span><button data-a="showbroken">看坏的那份</button><button data-a="alarmok">知道了</button></div>`:''};
 // 只换这一条，不重画整页，免得打断正在打的字
 const alarmUp=()=>{$('#main>.alarm')?.remove();$('#main').insertAdjacentHTML('afterbegin',alarm());sync()};
 const UP={on:false,s:'none'};
@@ -280,7 +281,7 @@ const A={
  // 同一个号选了两行：只留前面那一行
  onesame(){const k=S.cur,l=pickd(k),t=l.filter((a,i)=>l.findIndex(b=>one(b.id)===one(a.id))===i);accs(k).forEach(a=>S.accOn[a.id]=t.includes(a));draw()},about(){api.about()},
  upopen(){$('#up').innerHTML=`<div class="box">${upBox()}</div>`;$('#up').hidden=false;api.show(null)},upclose(){$('#up').hidden=true;sync()},uprun(){api.upRun()},upcheck(){api.upCheck()},
- async saveagain(){save(1);if(!await api.saveAgain())toast('还是没存上')},showbroken(){api.showBroken()},alarmok(){SV.br=[];alarmUp()},
+ async saveagain(){save(1);if(!await api.saveAgain())toast('还是没存上')},showbroken(){api.showBroken()},showlatest(){api.showLatest()},alarmok(){SV.br=[];alarmUp()},
  undo(){$('#toast').hidden=true;undo?.()}};
 function closeLogin(){$('#login').hidden=true;$('#login').innerHTML='';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)return go(b.dataset.go);const a=b.dataset.a;if(a)A[a]?.(b.dataset,b)});
@@ -306,12 +307,24 @@ document.addEventListener('drop',async e=>{e.preventDefault();mark0();const dk=e
  if(du){const t=e.target.closest('#ms .mt');if(t&&t.dataset.u!==du){const q=pm(S.cur),l=pool(S.cur).map(o=>o.u),to=l.indexOf(t.dataset.u);l.splice(l.indexOf(du),1);l.splice(to,0,du);q.o=l;S.pi[S.cur]=0;draw()}return}
  if(S.view!=='write')return;const i=e.dataTransfer.getData('x-i');if(i!==''){const t=e.target.closest('.media>div:not(.cvr)');if(t){const o=S.media.splice(i,1)[0];S.media.splice(t.dataset.i,0,o);draw()}return}if(e.dataTransfer.files.length)add(await api.addPaths(e.dataTransfer.files))});
 api.on('jobs',l=>{if(!S.jobs.length&&!l.length)return;const was=J()?.s;S.jobs=l.map(j=>({...j,clicked:S.jobs.find(x=>x.id===j.id)?.clicked}));if(!S.jobs.length)return;logJobs();if(!J())S.job=l[0].id;const now=J().s;if(was!==now&&now==='done'){toast(P[J().k].n+'已提交');next()}if(S.view==='publish')draw()});
-api.on('accounts',l=>{const old=S.acc.map(a=>a.id);S.acc=l;l.forEach(a=>{if(old.length+1&&!old.includes(a.id)&&S.ready){S.on[a.k]=true}});if(S.ready&&$('#login').hidden)draw()});
+api.on('accounts',l=>{const old=S.acc.map(a=>a.id),q=quiet;quiet=false;S.acc=l;if(!q)l.forEach(a=>{if(old.length+1&&!old.includes(a.id)&&S.ready){S.on[a.k]=true}});if(S.ready&&$('#login').hidden)draw()});
 api.on('fails',l=>{S.fails=l;if(S.ready&&S.view==='accounts'&&$('#login').hidden)draw()});
 api.on('flush',()=>{try{save(1)}finally{api.flushed()}});
 api.on('unsaved',l=>{const was=SV.un.length;SV.un=l;if(!S.ready)return;alarmUp();if(was&&!l.length)toast('已经存上了')});
+// 占着的存档松开了，主程序已经合成一份：界面跟着换。这一步中间不能停，不然刚打的字会把换回来的盖掉
+let ime=false,late,quiet=false;document.addEventListener('compositionstart',()=>{ime=true});document.addEventListener('compositionend',()=>{ime=false});
+async function swap(d){if(!S.ready){(late??=[]).push(d);return}
+ const l=d.l,has=n=>l.some(x=>x.n===n),p=d.prefs,twice=l.reduce((a,x)=>a+x.twice,0);SV.bz=d.busy;SV.br=SV.br.concat(l.filter(x=>x.how==='bad').map(x=>({n:x.n,how:x.was})));quiet=has('accounts');S.hist=d.history;
+ if(has('prefs')){S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);if(p.on){S.on=p.on;S.accOn=p.accOn||{}}}
+ if(has('drafts')){const was=S.id&&JSON.parse(last),dirty=ime||(S.id?JSON.stringify([work(),S.name])!==last:full0()),now=S.id&&d.drafts.find(x=>x.id===S.id),moved=now&&(!sameWork(now,was[0])||(now.name||'')!==(was[1]||''));S.drafts=d.drafts;
+  if(!dirty){if(!now||moved){clearTimeout(sv);Object.assign(S,blank());last='';if(d.draft)put(d.draft);if(S.view==='tune')S.view='write'}}
+  else if(moved){const c={...now,id:uid(),name:dname(now)+'（原来存的那份）'};S.drafts.unshift(c);api.saveDraft(c)}} // 就这一下又打了字：打的留着，原来那份也留着
+ api.saveDraft(null,S.id);while(ime)await new Promise(r=>setTimeout(r,200)); // 拼音打到一半，等打完再重画
+ if($('#login').hidden)draw();else alarmUp();
+ const ok=l.filter(x=>x.how==='ok');if(ok.length)toast(nm(ok)+'已经换回最新那份'+(twice?`，${twice} 份草稿两边都改过，各留了一份`:''))}
+api.on('swap',swap);
 api.on('update',d=>{Object.assign(UP,d);if(!$('#up').hidden)$('#up').innerHTML=`<div class="box">${upBox()}</div>`;if(S.ready){$('#nav .foot')?.remove();$('#nav').insertAdjacentHTML('beforeend',upNav())}});
 api.on('login',d=>{if(d.hop){closeLogin();S.on[d.k]=true;toast(P[d.k].n+'不认软件里的窗口，发布时会打开专用 Edge 窗口，在那里登录');return}if(d.lost){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>${d.lost==='closed'?'登录窗口关掉了，这个号还没加上。':d.lost==='edge'?'专用的 Edge 窗口没打开，这个号还没加上。':d.lost==='crash'?P[d.k].n+'的登录页自己崩掉了。':P[d.k].n+'的登录页没打开，检查一下网络'+(d.k==='x'?'，X 可能要开代理':'')+'。'}</p><button class="sec" data-a="login" data-k="${d.k}" data-id="${E(d.id)}">再试一次</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>${d.lost==='closed'?'还没加上':d.lost==='edge'?'窗口没打开':'页面没打开'}</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}if(d.same){const a=S.acc.find(a=>a.id===d.same),b=S.acc.find(a=>a.id===d.id),nm=nameOf(d.same);$('#toast').hidden=true;$('#login').hidden=false;$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>${b?`刚才扫的是${E(nm)}那个号，不是「${E(b.name)}」。「${E(b.name)}」还没登录，换对的号再扫。要是这两行本来就是同一个号，移除一行就好。`:`这个号已经加过了，就是${E(nm)}，没有再加一行。${a&&!a.ok?`${E(nm)}要重新登录的话，点它旁边的「重新登录」。`:'要加别的号，先在手机上换到那个号再扫。'}`}</p><button class="sec" data-a="login" data-k="${d.k}" data-id="${E(d.id||'')}">${b?'再扫一次':'加别的号'}</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>${b?'扫的不是这个号':'这个号加过了'}</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}if(!d.ok){$('#login').innerHTML=`<div class="strip">${logo(d.k)}<p>扫码后${P[d.k].n}没留住登录，先别再扫，免得账号被限制。把出错信息发给开发者。</p><button class="sec" data-a="diaglogin">复制出错信息</button><button class="txt" data-a="logincancel">关闭</button></div><div class="hole"><div class="big">${logo(d.k)}<h2>先停一下，别再扫码</h2></div></div>`;api.show(null);api.pane({x:0,y:0,width:0,height:0});return}if(d.history)S.hist=d.history;closeLogin();toast(P[d.k].n+'登录好了')});
-api.load().then(d=>{S.acc=d.accounts;S.hist=d.history;S.fails=d.fails;S.ver=d.version;Object.assign(UP,d.update);SV.un=d.unsaved;SV.br=d.broken;S.drafts=d.drafts;const p=d.prefs||{};S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);
- if(d.draft)put(d.draft);const o=p.on?p:d.draft?.on?d.draft:null;if(o){S.on=o.on;S.accOn=o.accOn||{}}else d.accounts.forEach(a=>{if(!a.ext)S.on[a.k]=true});S.ready=1;S.view='write';draw(1)});
+api.load().then(d=>{S.acc=d.accounts;S.hist=d.history;S.fails=d.fails;S.ver=d.version;Object.assign(UP,d.update);SV.un=d.unsaved;SV.br=d.broken;SV.bz=d.busy;S.drafts=d.drafts;const p=d.prefs||{};S.sets=p.sets||[];S.order=[...(p.order||[]).filter(k=>P[k]),...K].filter((k,i,l)=>l.indexOf(k)===i);
+ if(d.draft)put(d.draft);const o=p.on?p:d.draft?.on?d.draft:null;if(o){S.on=o.on;S.accOn=o.accOn||{}}else d.accounts.forEach(a=>{if(!a.ext)S.on[a.k]=true});S.ready=1;S.view='write';draw(1);late?.forEach(swap)});
 }
