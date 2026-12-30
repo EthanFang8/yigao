@@ -47,11 +47,13 @@ const WHEN = {
 };
 const setWhen = (d, k, w) => d.poll(WHEN[k], [at(w)], 20000);
 
+/* who：平台自己的登录记录里，哪一项写着是哪个号。只在这台电脑上比，用来认出同一个号加了两次，不联网、不碰页面。
+   抖音、头条那一项是加密过的，一样就肯定是同一个号，不一样不敢说，所以只拦一样的。 */
 const P = {
   dy: {
     name: '抖音', host: 'douyin.com', home: 'https://creator.douyin.com/',
     url: { video: 'https://creator.douyin.com/creator-micro/content/upload', image: 'https://creator.douyin.com/creator-micro/content/upload?default-tab=3' },
-    loggedIn: has('sessionid', 'passport_assist_user'),
+    loggedIn: has('sessionid', 'passport_assist_user'), who: [/^uid_tt$/, /^(\w{16,})$/],
     loginUrl: /^https:\/\/(passport\.douyin\.com|creator\.douyin\.com\/(login|creator-micro\/login|\?|$))/,
     doneUrl: /creator-micro\/content\/manage/, button: ['发布'],
     async fill(d, w) {
@@ -75,7 +77,7 @@ const P = {
   ks: {
     name: '快手', host: 'kuaishou.com', home: 'https://cp.kuaishou.com/profile',
     url: { video: 'https://cp.kuaishou.com/article/publish/video?tabType=1', image: 'https://cp.kuaishou.com/article/publish/video?tabType=2' },
-    loggedIn: has('userId', 'kuaishou.web.cp.api_st'),
+    loggedIn: has('userId', 'kuaishou.web.cp.api_st'), who: [/^userId$/, /^(\d{3,})$/],
     loginUrl: /passport\.kuaishou\.com|kuaishou\.com\/(account\/)?login/,
     doneUrl: /article\/manage/, button: ['发布'],
     async fill(d, w) {
@@ -120,7 +122,7 @@ const P = {
   tt: {
     name: '今日头条', host: 'toutiao.com', home: 'https://mp.toutiao.com/profile_v4/index',
     url: { video: 'https://mp.toutiao.com/profile_v4/xigua/upload-video', image: 'https://mp.toutiao.com/profile_v4/weitoutiao/publish' },
-    loggedIn: has('sessionid'),
+    loggedIn: has('sessionid'), who: [/^uid_tt$/, /^(\w{16,})$/],
     loginUrl: /toutiao\.com\/(auth\/)?(page\/)?login|sso\.toutiao\.com/,
     doneUrl: /profile_v4\/(xigua\/content-manage|manage|weitoutiao(\?|$|\/list)|index)/, button: ['发布', '定时发布'],
     after: { video: '头条的视频还要你在页面里选一张封面，再点发布。' },
@@ -146,20 +148,21 @@ const P = {
     url: { video: 'https://creator.xiaohongshu.com/publish/publish?target=video', image: 'https://creator.xiaohongshu.com/publish/publish?target=image' },
     // 境外手机号注册的账号，登录后可能被平台转到 rednote.com，跟着它走，不硬拉回来
     loggedIn: has('access-token-creator.xiaohongshu.com', 'access-token-creator.rednote.com', 'galaxy_creator_session_id'), inside: /creator\.(xiaohongshu|rednote)\.com\/(new|publish|creator|statistics)/, twin: /^creator\.(xiaohongshu|rednote)\.com$/,
+    who: [/^x-user-id-creator\.(xiaohongshu|rednote)\.com$/, /^(\w{8,})$/],
     loginUrl: /(xiaohongshu|rednote)\.com\/([\w/-]*\/)?login/
   },
   x: {
     name: 'X', host: 'x.com', home: 'https://x.com/home', hand: true,
     url: { video: 'https://x.com/intent/post', image: 'https://x.com/intent/post' },
     open: w => 'https://x.com/intent/post?text=' + encodeURIComponent(w.text + (w.tags.length ? '\n' + w.tags.map(t => '#' + t).join(' ') : '')),
-    loggedIn: has('auth_token'),
+    loggedIn: has('auth_token'), who: [/^twid$/, /^"?u(?:=|%3D)(\d{3,})"?$/],
     loginUrl: /x\.com\/(i\/flow\/login|login)/
   },
   bili: {
     // edgeAlso：先在软件里的窗口登录和填写。万一平台像视频号那样把软件里的窗口退回登录页，就自动改用专用 Edge 窗口，不让用户反复扫码
     name: 'B站', host: 'bilibili.com', home: 'https://member.bilibili.com/platform/home', edgeAlso: true, only: 'video',
     url: { video: 'https://member.bilibili.com/platform/upload/video/frame' },
-    loggedIn: has('SESSDATA'), inside: /member\.bilibili\.com\/platform/,
+    loggedIn: has('SESSDATA'), who: [/^DedeUserID$/, /^([1-9]\d*)$/], inside: /member\.bilibili\.com\/platform/,
     loginUrl: /passport\.bilibili\.com/,
     // 投稿成功后网址不变，看页面上的字
     doneUrl: /platform\/upload-manager/, doneText: '^(稿件)?(投递|投稿)成功', button: ['立即投稿'],
