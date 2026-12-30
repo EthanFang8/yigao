@@ -22,6 +22,18 @@ function unit() { // 三份合一份、断电、同步软件正在换文件，�
   s = make(d); s.read('drafts', null); same(J(f).list.map(x => x.id + x.body), once); assert(!fs.existsSync(d + '/drafts-wait.json')); s = make(d); assert.equal(s.read('drafts', null).list.length, 3); assert.equal(s.broken.length, 0);
   // 旁边那份坏了：正本不受影响，坏的留着
   fs.writeFileSync(d + '/drafts-wait.json', '{"base"'); s = make(d); assert.equal(s.read('drafts', null).list.length, 3); assert.equal(s.broken.length, 1); assert(fs.existsSync(s.broken[0].file));
+  // 上次关软件时另存的那份，这次打开也被占着：不许盖掉、不许删，读得到了一起合
+  for (const mode of ['没再改', '又改了', '另存的一直占着', '又改了没松开就关']) {
+    d = tmp(); f = d + '/drafts.json'; const w = d + '/drafts-wait.json', L = new Set([f]), at = () => J(f).list.map(x => x.body).sort(), list = (...l) => ({ list: l }); fs.writeFileSync(f, JSON.stringify(list(D('a', '最新的')))); fs.writeFileSync(f + '.bak', JSON.stringify(list(D('a', '旧'))));
+    fs.readFileSync = (p, ...a) => { if (L.has(String(p))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return R(p, ...a); };
+    s = make(d); s.read('drafts', null); s.write('drafts', list(D('b', '上次写的'), D('a', '旧'))); L.add(w); s = make(d); same(s.read('drafts', null).list.map(x => x.body), ['旧']);
+    if (mode === '没再改') { L.clear(); s.settle(); same(at(), ['上次写的', '最新的'].sort(), mode); assert(!fs.existsSync(w)); }
+    if (mode === '又改了') { assert(!s.write('drafts', list(D('c', '这次写的'), D('a', '旧')))); L.delete(w); assert(s.flush()); L.clear(); s.settle(); same(at(), ['上次写的', '这次写的', '最新的'].sort(), mode); assert(!fs.existsSync(w)); }
+    if (mode === '另存的一直占着') { L.delete(f); s.settle(); same(at(), ['最新的'], mode); assert(fs.existsSync(w), '还没合进来，不能删'); L.clear(); s = make(d); s.read('drafts', null); same(at(), ['上次写的', '最新的'].sort(), mode); assert(!fs.existsSync(w)); }
+    if (mode === '又改了没松开就关') { L.delete(w); assert(s.write('drafts', list(D('c', '这次写的'), D('a', '旧')))); s = make(d); same(s.read('drafts', null).list.map(x => x.body), ['这次写的', '旧']); assert(s.write('drafts', list(D('e', '第三次写的'), D('c', '这次写的'), D('a', '旧')))); L.clear(); s = make(d); s.read('drafts', null); same(at(), ['上次写的', '这次写的', '第三次写的', '最新的'].sort(), mode); assert(!fs.existsSync(w)); }
+    assert.equal(s.broken.length, 0, mode);
+  }
+  lock = false; fs.readFileSync = (p, ...a) => { if (lock && String(p) === f) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return R(p, ...a); };
   // 很久以前那份草稿只读不存，松开了也不许往里写
   d = tmp(); f = d + '/draft.json'; fs.writeFileSync(f, '{"title":"老的"}'); lock = true; s = make(d, { now: () => undefined }); assert.equal(s.read('draft', null), null); lock = false; same(s.settle(), []); assert.equal(R(f, 'utf8'), '{"title":"老的"}'); same(s.busy(), []);
   fs.readFileSync = R; console.log('✓ 三份合一份，断电、再合一次都不丢');

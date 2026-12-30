@@ -18,7 +18,7 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
   const good = {};    // 现在硬盘上那份能读，可以留成 .bak
   const pending = {}; // 还没存上的：{ v, code, tries }
   const broken = [];  // 这次打开时读坏的：{ n, how: 'bak' 换成了上一份 | 'none' 没有能用的, file }
-  const held = {};    // 打开时被占着的：{ base 当时手上的那份, how 用的是哪份, gone 连着几次看不到文件, stuck 另存的那份也打不开 }
+  const held = {};    // 打开时被占着的：{ base 当时手上的那份, how 用的是哪份, gone 连着几次看不到文件, stuck 另存的那份也打不开, more 更早几次另存的 }
   const last = {};    // 最近一次要存的
   const left = new Set(); // 已经合好了，「-wait」那份还没删掉
   const side = n => path.join(dir(), n + '-wait.json');
@@ -29,12 +29,20 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
     let s; for (let i = 0; ; i++) { try { s = fs.readFileSync(f, 'utf8'); break; } catch (e) { if (e.code === 'ENOENT') return { gone: true }; if (i >= max) return { err: e }; pause(60); } }
     try { const v = JSON.parse(s); return (shape[n] || isObj)(v) ? { v } : { bad: true }; } catch { return { bad: true }; }
   }
-  // 「-wait」那份：{ base, v }
-  function lookSide(n) { const r = look(side(n), 'wait'); return r.v && !(shape[n] || isObj)(r.v.v) ? { bad: true } : r; }
+  // 「-wait」那份：{ base, v, more }
+  function lookSide(n, max) { const r = look(side(n), 'wait', max); return r.v && !(shape[n] || isObj)(r.v.v) ? { bad: true } : r; }
   // 坏的那份挪到一边留着，不删
   function aside(n, from = file(n)) {
     const base = path.join(dir(), `${n}-broken-${stamp()}`); let to = base + '.json'; for (let i = 2; fs.existsSync(to); i++) to = `${base}-${i}.json`;
     fs.renameSync(from, to); return to;
+  }
+  const parts = w => [...(w.more || []), { base: w.base, v: w.v }];
+  // 以前几次另存的，一份一份合进 v
+  const fold = (n, l, v) => l.reduce((o, x) => { if (o.v === undefined) return { v: x.v, twice: 0 }; const m = merge(n, x.base, x.v, o.v); return { v: m.v, twice: o.twice + (m.twice || 0) }; }, { v, twice: 0 });
+  // 打开时连另存的那份也占着：读得到了先收进来，不能盖掉，也不能删。还打不开就报错
+  function absorb(n, h) {
+    if (!h.stuck) return; const w = lookSide(n, 0); if (w.err) throw w.err;
+    if (w.bad) broken.push({ n, how: 'bak', file: aside(n, side(n)) }); if (w.v) h.more = parts(w.v); h.stuck = false;
   }
   function read(n, d) {
     let r = look(file(n), n);
@@ -43,11 +51,11 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
     if (w.bad) try { broken.push({ n, how: 'bak', file: aside(n, side(n)) }); } catch {}
     if (r.err) { // 没坏，只是打不开：最新那份不动，先用上次另存的或者备份
       const b = w.v ? {} : look(file(n) + '.bak', n), v = w.v ? w.v.v : b.v !== undefined ? b.v : d;
-      held[n] = { base: JSON.stringify(w.v ? w.v.base : v ?? null), how: w.v || b.v !== undefined ? 'bak' : 'none', gone: 0, stuck: !!w.err }; last[n] = v; watch(); return v;
+      held[n] = { base: JSON.stringify(w.v ? w.v.base : v ?? null), how: w.v || b.v !== undefined ? 'bak' : 'none', gone: 0, stuck: !!w.err, more: w.v?.more || [] }; last[n] = v; watch(); return v;
     }
     const v = disk(n, r); if (!w.v) return v === undefined ? d : v;
     // 上次关软件时还占着，改的另存着：这次合进来
-    const x = v === undefined ? w.v.v : merge(n, w.v.base, w.v.v, v).v; left.add(n); write(n, x); return x;
+    const x = fold(n, parts(w.v), v).v; left.add(n); write(n, x); return x;
   }
   // 读得到，或者坏了、没有了。什么都没有就返回 undefined
   function disk(n, r) {
@@ -67,9 +75,9 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
   }
   // 占着的时候存到旁边。没改过就不用存
   function putSide(n, v) {
-    const h = held[n], f = side(n); if (h.stuck) { if (fs.existsSync(f)) broken.push({ n, how: 'bak', file: aside(n, f) }); h.stuck = false; }
+    const h = held[n], f = side(n); absorb(n, h);
     if (JSON.stringify(v) === h.base && !fs.existsSync(f)) return;
-    full(f + '.tmp', { base: JSON.parse(h.base), v }); fs.renameSync(f + '.tmp', f);
+    full(f + '.tmp', { base: JSON.parse(h.base), v, ...(h.more.length && { more: h.more }) }); fs.renameSync(f + '.tmp', f);
   }
   function put(n, v) {
     const f = file(n), t = f + '.tmp', b = f + '.bak';
@@ -105,11 +113,13 @@ module.exports = ({ dir, onChange = () => {}, locked = () => false, waits = [400
     const out = [];
     for (const [n, h] of Object.entries(held)) {
       const r = look(file(n), n, 0); if (r.err || r.gone && h.gone < 3) continue;
-      let v = now ? now(n) : last[n], twice = 0; if (v === undefined) { delete held[n]; good[n] = true; continue; } // 只读不存的，松开就好
+      const mine = now ? now(n) : last[n]; let v = mine, twice = 0; if (v === undefined) { delete held[n]; good[n] = true; continue; } // 只读不存的，松开就好
       const how = r.bad ? 'bad' : r.gone ? 'gone' : 'ok';
       if (r.bad) try { broken.push({ n, how: h.how, file: aside(n) }); } catch { continue; } // 挪不动，过会儿再来
-      if (how === 'ok') ({ v, twice = 0 } = merge(n, JSON.parse(h.base), v, r.v));
-      delete held[n]; good[n] = true; left.add(n); swap(n, v); write(n, v); out.push({ n, how, twice, was: h.how });
+      let kept = false; try { absorb(n, h); } catch { kept = true; } // 另存的那份还打不开：留着，下次打开软件再合
+      const old = fold(n, h.more, how === 'ok' ? r.v : v); v = old.v; twice = old.twice;
+      if (how === 'ok') { const m = merge(n, JSON.parse(h.base), mine, v); v = m.v; twice += m.twice || 0; }
+      delete held[n]; good[n] = true; if (!kept) left.add(n); swap(n, v); write(n, v); out.push({ n, how, twice, was: h.how });
     }
     return out;
   }

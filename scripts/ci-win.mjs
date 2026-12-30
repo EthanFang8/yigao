@@ -52,6 +52,31 @@ await ui.js(`document.querySelector('nav [data-go=write]').click()`); await slee
 const root = path.dirname(exe); assert.match(fs.readFileSync(path.join(root, 'resources', 'app-update.yml'), 'utf8'), /provider: github/); for (const f of ['LICENSE', 'NOTICE.md']) assert(fs.existsSync(path.join(root, 'resources', f)), f);
 assert(ps(`Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) '一稿.lnk')`) === 'True' || ps(`@(Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter *.lnk).Count`) !== '0', '桌面图标'); await stop();
 
+// 存档真的被别的程序占着时打开软件：先用备份，最新那份不动，松开后两边都在。真发布时不跑，这段只查占用，不该挡住发布
+if (process.env.GITHUB_EVENT_NAME !== 'release') {
+  const f = path.join(data, 'drafts.json'), tmp = process.env.RUNNER_TEMP, free = path.join(tmp, 'free'), run = (n, code) => { const p = path.join(tmp, n + '.ps1'); fs.writeFileSync(p, code); return spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', p], { stdio: ['ignore', 'pipe', 'inherit'] }); }, said = (c, w) => new Promise((r, j) => { let o = ''; c.stdout.on('data', d => { o += d; if (o.includes(w)) r(); }); c.on('exit', () => j(new Error('没等到 ' + w + '：' + o))); });
+  fs.writeFileSync(f, JSON.stringify({ list: [{ ...draft, id: 'ci-2', title: '最新那份里新写的' }, { ...draft, title: '最新那份里改好的' }] })); fs.writeFileSync(f + '.bak', JSON.stringify({ list: [{ ...draft, title: '备份里的旧标题' }] })); fs.writeFileSync(path.join(data, 'prefs.json'), JSON.stringify({ ...J('prefs'), cur: 'ci-1' }));
+  const lock = run('lock', `$h = [IO.File]::Open('${f}', 'Open', 'Read', 'None'); 'locked'; while (-not (Test-Path '${free}')) { Start-Sleep -Milliseconds 200 }; $h.Close()`); await said(lock, 'locked');
+  let code = ''; try { fs.readFileSync(f); } catch (e) { code = e.code; } assert(code, '没占住'); const size = fs.statSync(f).size, at = fs.statSync(f).mtimeMs;
+  // 弹框是系统的，不在网页里：拍一张，再关掉它，等于点「先打开软件」
+  const shut = run('shut', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public class W { delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static IntPtr Find(uint[] ids) { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); var s = new StringBuilder(99); GetClassName(h, s, 99); if (Array.IndexOf(ids, p) >= 0 && IsWindowVisible(h) && s.ToString() == "#32770") { r = h; return false; } return true; }, IntPtr.Zero); return r; } }
+'@
+for ($i = 0; $i -lt 120; $i++) { $h = [W]::Find([uint32[]]@(Get-Process Yigao -ErrorAction SilentlyContinue | ForEach-Object Id)); if ($h -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 500 }
+if ($h -eq [IntPtr]::Zero) { 'none'; exit 1 }
+Start-Sleep 1; try { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size); $p.Save('${path.join(shots, '5-dialog.png')}') } catch { }
+[void][W]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); 'closed'`), gone = said(shut, 'closed');
+  [ui] = await Promise.all([open(exe), gone]); await sleep(1500);
+  assert.equal(await ui.js(`document.querySelector('#title').value`), '备份里的旧标题'); assert.match(await ui.js(`document.querySelector('.alarm')?.textContent || ''`), /草稿.*占着.*最新那份还在/); await ui.shot('6-占着');
+  await ui.js(`(e => { e.value = '占着时改的'; e.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('#title'))`); await until(() => J('drafts-wait').v.list[0].title === '占着时改的', '另存一份', 10000); await sleep(3000); assert.equal(fs.statSync(f).size, size); assert.equal(fs.statSync(f).mtimeMs, at, '占着时最新那份不能动');
+  fs.writeFileSync(free, ''); await until(() => J('drafts').list.length === 3 && !fs.existsSync(path.join(data, 'drafts-wait.json')), '松开后合好', 30000); await sleep(1000);
+  assert.deepEqual(J('drafts').list.map(d => d.title).sort(), ['占着时改的', '最新那份里新写的', '最新那份里改好的'].sort()); assert.equal(await ui.js(`document.querySelectorAll('.alarm').length`), 0); assert.equal(await ui.js(`document.querySelector('#title').value`), '占着时改的'); assert(!fs.readdirSync(data).some(x => x.includes('-broken-'))); await ui.shot('7-松开后'); await stop();
+  say('存档真的被占着', `占用时读文件报 ${code}；最新那份没动，松开后三份草稿都在`);
+}
+
 // 换一台没装过的：卸掉、清空，直接装这一版
 const un = fs.readdirSync(root).find(f => /^Uninstall .*\.exe$/i.test(f)); execFileSync(path.join(root, un), ['/S', '_?=' + root]); await until(() => !fs.existsSync(exe), '卸载'); assert(fs.existsSync(path.join(data, 'drafts.json')), '卸载不能删资料'); fs.renameSync(data, data + '-old'); fs.rmSync(root, { recursive: true, force: true });
 exe = await install(path.join(out, `Yigao-${v}-Windows.exe`)); assert.equal(ver(exe), v); ui = await open(exe); await sleep(1500); assert.equal(await ui.js(`document.querySelector('#title').value`), ''); await ui.shot('4-第一次装'); await stop();
